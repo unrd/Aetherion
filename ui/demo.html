@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>EVERSPACE UI Kit — Витрина компонентов</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="components.css">
+  <style>
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(circle at 72% 24%, rgba(36, 98, 122, 0.32), transparent 46%),
+        radial-gradient(circle at 22% 78%, rgba(243, 201, 91, 0.12), transparent 42%),
+        linear-gradient(150deg, #050c14 0%, #091824 52%, #061019 100%);
+      color: var(--es-text-primary);
+      font-family: var(--es-font-ui);
+    }
+
+    .demo-shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 32px 24px 96px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .demo-hero {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--es-border-subtle);
+    }
+
+    .demo-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: clamp(24px, 3.6vw, 38px);
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+    }
+
+    .demo-brand-num {
+      padding: 2px 10px;
+      background: var(--es-text-primary);
+      color: var(--es-bg-void);
+      font-size: 0.78em;
+      letter-spacing: 0.06em;
+    }
+
+    .demo-sub {
+      margin-top: 8px;
+      font-size: 12px;
+      letter-spacing: 0.1em;
+      color: var(--es-text-muted);
+      text-transform: uppercase;
+    }
+
+    .demo-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+      gap: 20px;
+      align-items: start;
+    }
+
+    .demo-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .demo-stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+    }
+
+    .demo-inline {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .demo-log {
+      font-size: 12px;
+      letter-spacing: 0.06em;
+      color: var(--es-cyan);
+      min-height: 20px;
+    }
+
+    .demo-code {
+      margin: 0;
+      padding: 12px 14px;
+      background: rgba(4, 10, 16, 0.85);
+      border: 1px solid var(--es-border-subtle);
+      color: #b9dce8;
+      font-family: var(--es-font-ui);
+      font-size: 12px;
+      line-height: 1.5;
+      overflow-x: auto;
+    }
+
+    .demo-modal-inner {
+      flex: 1;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+
+    .demo-modal-card {
+      width: min(520px, 92vw);
+    }
+  </style>
+</head>
+<body class="es-root">
+  <div class="demo-shell" data-tabs-scope>
+    <header class="demo-hero">
+      <div>
+        <div class="demo-brand">
+          <span>STARWIND UI</span>
+          <span class="demo-brand-num">ES</span>
+        </div>
+        <div class="demo-sub">EVERSPACE-STYLE REUSABLE WEB COMPONENTS · VCR OSD MONO</div>
+      </div>
+      <div class="demo-inline">
+        <es-badge tone="gold">ZERO DEPENDENCIES</es-badge>
+        <es-badge tone="cyan">WEB COMPONENTS</es-badge>
+        <es-button variant="ghost" id="openModalBtn">ОТКРЫТЬ ОВЕРЛЕЙ</es-button>
+      </div>
+    </header>
+
+    <es-tabs value="controls" keys>
+      <es-tab name="controls" label="КОНТРОЛЫ"></es-tab>
+      <es-tab name="telemetry" label="ТЕЛЕМЕТРИЯ"></es-tab>
+      <es-tab name="usage" label="ПОДКЛЮЧЕНИЕ"></es-tab>
+    </es-tabs>
+
+    <section data-tab-panel="controls" class="demo-grid">
+      <es-panel title="МЕНЮ И КНОПКИ" subtitle="<es-button>" accent="gold" diamond>
+        <div class="demo-stack">
+          <es-button variant="menu" active block badge="ENTER">НОВАЯ ИГРА</es-button>
+          <es-button variant="menu" block>НАСТРОЙКИ</es-button>
+          <es-button variant="primary" block badge="Q=0">ПРИМЕНИТЬ</es-button>
+          <es-button variant="danger" block>СБРОСИТЬ ПРОГРЕСС</es-button>
+          <es-button variant="menu" block disabled>НЕДОСТУПНО</es-button>
+        </div>
+      </es-panel>
+
+      <es-panel title="ЭЛЕМЕНТЫ НАСТРОЕК" subtitle="SELECT · TOGGLE · SLIDER">
+        <es-select id="demoQuality" value="auto" label="КАЧЕСТВО" hint="Адаптивное или фиксированное разрешение рендера">
+          <es-option value="auto" label="АВТО" sub="ДИНАМ."></es-option>
+          <es-option value="3" label="МИНИМАЛЬНОЕ" sub="194P"></es-option>
+          <es-option value="2" label="НИЗКОЕ" sub="246P"></es-option>
+          <es-option value="1" label="СРЕДНЕЕ" sub="294P"></es-option>
+          <es-option value="0" label="ВЫСОКОЕ" sub="346P"></es-option>
+        </es-select>
+        <es-toggle id="demoSound" checked label="ЗВУК" hint="Синтезатор Web Audio"></es-toggle>
+        <es-slider id="demoVol" min="0" max="100" step="5" value="85" unit="%" label="ГРОМКОСТЬ" hint="Общий уровень микшера"></es-slider>
+        <div class="demo-log" id="demoLog">СОБЫТИЕ: ОЖИДАНИЕ ВВОДА…</div>
+      </es-panel>
+    </section>
+
+    <section data-tab-panel="telemetry" hidden class="demo-stack">
+      <es-panel title="ПОКАЗАТЕЛИ СИСТЕМЫ" subtitle="<es-stat-card>" accent="gold" diamond>
+        <div class="demo-stats">
+          <es-stat-card label="РАЗРЕШЕНИЕ" value="615×346" accent="gold" segments="4" filled="4"></es-stat-card>
+          <es-stat-card label="ЧАСТОТА КАДРОВ" value="60 FPS" accent="green" segments="6" filled="6"></es-stat-card>
+          <es-stat-card label="РЕЖИМ РЕНДЕРА" value="АВТО · Q=0" accent="cyan" segments="4" filled="4"></es-stat-card>
+          <es-stat-card label="ЩИТЫ / КОРПУС" value="34.0K" accent="blue" segments="5" filled="4"></es-stat-card>
+        </div>
+      </es-panel>
+
+      <es-panel title="КЛАВИШИ И СТАТУСЫ" subtitle="<es-keycap> · <es-badge> · <es-hud-strip>">
+        <div class="demo-stack">
+          <div class="demo-inline">
+            <es-keycap>ESC</es-keycap>
+            <es-keycap>Q</es-keycap>
+            <es-keycap>E</es-keycap>
+            <es-keycap>SPACE</es-keycap>
+            <es-keycap variant="outline">ЛКМ</es-keycap>
+            <es-keycap variant="outline">ПКМ</es-keycap>
+          </div>
+          <div class="demo-inline">
+            <es-badge>DEFAULT</es-badge>
+            <es-badge tone="gold">АКТИВНО</es-badge>
+            <es-badge tone="cyan">СЕТЬ</es-badge>
+            <es-badge tone="green">60 FPS</es-badge>
+          </div>
+          <div>
+            <es-hud-strip>
+              <span>615×346</span>
+              <span>·</span>
+              <span style="color:var(--es-gold)">Q=0</span>
+              <span>·</span>
+              <span style="color:var(--es-green)">60 FPS</span>
+            </es-hud-strip>
+          </div>
+        </div>
+      </es-panel>
+    </section>
+
+    <section data-tab-panel="usage" hidden>
+      <es-panel title="БЫСТРОЕ ПОДКЛЮЧЕНИЕ В НОВЫЙ ПРОЕКТ" subtitle="3 ФАЙЛА + ШРИФТ" accent="gold">
+        <pre class="demo-code">&lt;link rel="stylesheet" href="ui/tokens.css"&gt;
+&lt;link rel="stylesheet" href="ui/components.css"&gt;
+&lt;script src="ui/components.js" defer&gt;&lt;/script&gt;
+
+&lt;es-panel title="НАСТРОЙКИ" accent="gold" diamond&gt;
+  &lt;es-select label="КАЧЕСТВО" value="auto"&gt;
+    &lt;es-option value="auto" label="АВТО"&gt;&lt;/es-option&gt;
+    &lt;es-option value="0" label="ВЫСОКОЕ" sub="346P"&gt;&lt;/es-option&gt;
+  &lt;/es-select&gt;
+&lt;/es-panel&gt;</pre>
+      </es-panel>
+    </section>
+  </div>
+
+  <es-overlay id="demoModal" mode="modal" watermark="МОДАЛЬНОЕ ОКНО" orbital>
+    <div class="demo-modal-inner">
+      <es-panel class="demo-modal-card" title="ПРОВЕРКА ОВЕРЛЕЯ" subtitle="<es-overlay orbital>" accent="gold" diamond>
+        <div class="demo-stack">
+          <div style="font-size:13px;line-height:1.5;color:var(--es-text-secondary)">
+            Полноэкранный полупрозрачный оверлей в стиле EVERSPACE 2 с орбитальными дугами,
+            водяным знаком и закреплённым нижним футером действий.
+          </div>
+          <es-button variant="primary" block id="closeModalBtn">ЗАКРЫТЬ</es-button>
+        </div>
+      </es-panel>
+    </div>
+    <es-footer>
+      <div class="es-footer-group">
+        <button class="es-footer-action" type="button" id="footerCloseBtn">
+          <es-keycap>ESC</es-keycap><span>ЗАКРЫТЬ</span>
+        </button>
+      </div>
+      <div class="es-footer-group">
+        <a class="es-footer-action" href="../Scrapjaw.html" style="text-decoration:none">
+          <es-keycap variant="outline">GAME</es-keycap><span>ОТКРЫТЬ SCRAPJAW</span>
+        </a>
+      </div>
+    </es-footer>
+  </es-overlay>
+
+  <es-footer style="position:fixed;left:0;right:0;bottom:0">
+    <div class="es-footer-group">
+      <span class="es-footer-action" style="cursor:default">
+        <es-keycap>Q</es-keycap><es-keycap>E</es-keycap><span>ВКЛАДКИ</span>
+      </span>
+    </div>
+    <div class="es-footer-group">
+      <a class="es-footer-action" href="../Scrapjaw.html" style="text-decoration:none">
+        <es-keycap>PLAY</es-keycap><span>ПЕРЕЙТИ В SCRAPJAW</span>
+      </a>
+    </div>
+  </es-footer>
+
+  <script src="components.js"></script>
+  <script>
+    const log = document.getElementById('demoLog');
+    const modal = document.getElementById('demoModal');
+    document.getElementById('demoQuality').addEventListener('es-change', (e) => {
+      log.textContent = `КАЧЕСТВО ИЗМЕНЕНО: ${e.detail.option.label} (${e.detail.value})`;
+    });
+    document.getElementById('demoSound').addEventListener('es-change', (e) => {
+      log.textContent = `ЗВУК: ${e.detail.checked ? 'ВКЛ' : 'ВЫКЛ'}`;
+    });
+    document.getElementById('demoVol').addEventListener('es-input', (e) => {
+      log.textContent = `ГРОМКОСТЬ: ${e.detail.value}%`;
+    });
+    const setModal = (open) => { modal.open = open; };
+    document.getElementById('openModalBtn').addEventListener('click', () => setModal(true));
+    document.getElementById('closeModalBtn').addEventListener('click', () => setModal(false));
+    document.getElementById('footerCloseBtn').addEventListener('click', () => setModal(false));
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape' && modal.open) setModal(false);
+    });
+  </script>
+</body>
+</html>

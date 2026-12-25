@@ -1,0 +1,113 @@
+/* ==========================================================================
+   EVERSPACE-Inspired UI Kit — Design Tokens & Typography
+   Reusable across vanilla JS / WebGL games & web apps.
+   Override any --es-* token on :root or a theme wrapper to re-skin.
+   ========================================================================== */
+
+@font-face {
+  font-family: 'VCR OSD Mono';
+  src: url('../fonts/VCR_OSD_MONO_1.001.ttf') format('truetype'),
+       url('../fonts/VCR_OSD_Mono_Cyr.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'VCR OSD Mono';
+  src: url('../fonts/VCR_OSD_Mono_Cyr.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0400-04FF, U+0500-052F, U+2DE0-2DFF, U+A640-A69F;
+}
+
+:root {
+  /* Typography */
+  --es-font-display: 'VCR OSD Mono', Consolas, 'Courier New', monospace;
+  --es-font-ui: 'VCR OSD Mono', Consolas, 'Courier New', monospace;
+  --es-tracking-tight: 0.04em;
+  --es-tracking-normal: 0.09em;
+  --es-tracking-wide: 0.16em;
+  --es-tracking-ultra: 0.24em;
+
+  /* Core EVERSPACE 2 Dark-Teal Glass Palette */
+  --es-bg-void: #060d14;
+  --es-bg-scrim-left: linear-gradient(
+    90deg,
+    rgba(5, 13, 20, 0.78) 0%,
+    rgba(6, 16, 24, 0.44) 36%,
+    rgba(6, 16, 24, 0.08) 68%,
+    rgba(6, 16, 24, 0) 100%
+  );
+  --es-bg-overlay: radial-gradient(
+    ellipse at 50% 24%,
+    rgba(13, 30, 42, 0.74) 0%,
+    rgba(6, 14, 22, 0.86) 72%,
+    rgba(4, 9, 15, 0.92) 100%
+  );
+  --es-surface-0: rgba(8, 18, 26, 0.44);
+  --es-surface-1: rgba(9, 20, 30, 0.58);
+  --es-surface-2: rgba(16, 34, 48, 0.68);
+  --es-surface-hover: linear-gradient(
+    90deg,
+    rgba(243, 201, 91, 0.24) 0%,
+    rgba(116, 168, 188, 0.22) 55%,
+    rgba(64, 108, 128, 0.10) 100%
+  );
+  --es-surface-footer: rgba(5, 11, 17, 0.72);
+  --es-blur: 14px;
+  --es-blur-soft: 8px;
+
+  /* Borders & Hairlines */
+  --es-border-subtle: rgba(182, 224, 242, 0.14);
+  --es-border: rgba(192, 230, 246, 0.24);
+  --es-border-strong: rgba(240, 248, 255, 0.78);
+  --es-border-gold: rgba(243, 201, 91, 0.78);
+  --es-border-gold-soft: rgba(243, 201, 91, 0.34);
+
+  /* Text */
+  --es-text-primary: #edf5f8;
+  --es-text-secondary: rgba(196, 218, 228, 0.74);
+  --es-text-muted: rgba(154, 182, 196, 0.52);
+
+  /* Accents (EVERSPACE 2 Gold / Cyan / Tactical Status) */
+  --es-gold: #f3c95b;
+  --es-gold-bright: #ffe28a;
+  --es-gold-dim: rgba(243, 201, 91, 0.18);
+  --es-gold-glow: 0 0 18px rgba(243, 201, 91, 0.28);
+
+  --es-cyan: #72d6e8;
+  --es-cyan-dim: rgba(114, 214, 232, 0.16);
+  --es-blue: #5aa9e6;
+  --es-green: #b7ef59;
+  --es-danger: #f06543;
+  --es-danger-dim: rgba(240, 101, 67, 0.2);
+
+  /* Radii & Spacing */
+  --es-radius: 2px;
+  --es-space-1: 4px;
+  --es-space-2: 8px;
+  --es-space-3: 12px;
+  --es-space-4: 16px;
+  --es-space-5: 24px;
+  --es-space-6: 36px;
+
+  /* Motion */
+  --es-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --es-fast: 140ms;
+  --es-med: 240ms;
+
+  /* Z-index layers */
+  --es-z-hud: 10;
+  --es-z-menu: 30;
+  --es-z-overlay: 40;
+  --es-z-modal: 50;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --es-fast: 1ms;
+    --es-med: 1ms;
+  }
+}

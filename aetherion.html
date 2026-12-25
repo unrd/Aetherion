@@ -1,0 +1,1438 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="theme-color" content="#060d14">
+  <title>AETHERION — Эхо «Кондора»</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="ui/components.css">
+  <style>
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+    html, body, main { position: fixed; inset: 0; margin: 0; overflow: hidden; background: #060d14; color: var(--es-text-primary); font-family: var(--es-font-ui); touch-action: none; }
+    main.pointer-locked, main.pointer-locked * { cursor: none !important; }
+    canvas#view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+
+    /* ========================================================================
+       Seamless Cinematic Intro & Loading Screen (AETHERION + Rising Sun + UNRD)
+       ======================================================================== */
+    #introOverlay {
+      position: fixed; inset: 0; z-index: 80;
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      padding: clamp(32px, 6vh, 64px) 24px clamp(26px, 5vh, 48px);
+      background: radial-gradient(circle at 50% 48%, rgba(4, 10, 18, 0.12) 0%, rgba(2, 5, 10, 0.62) 100%);
+      transition: opacity 780ms ease;
+      cursor: pointer;
+    }
+    #introOverlay[hidden] { display: none; }
+    .intro-spacer { height: 24px; }
+    .intro-center {
+      display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center;
+      pointer-events: none;
+    }
+    .intro-title {
+      font-size: clamp(34px, 6.2vw, 76px);
+      letter-spacing: 0.34em;
+      padding-left: 0.34em;
+      color: #f6fbff;
+      text-shadow: 0 0 36px rgba(255, 206, 118, 0.42), 0 0 80px rgba(114, 214, 232, 0.24), 0 6px 26px rgba(0, 0, 0, 0.85);
+      animation: introTitleReveal 2.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    @keyframes introTitleReveal {
+      from { opacity: 0; letter-spacing: 0.56em; transform: translateY(10px) scale(0.98); }
+      to   { opacity: 1; letter-spacing: 0.34em; transform: translateY(0) scale(1); }
+    }
+    .intro-sub {
+      font-size: 11px; letter-spacing: 0.26em; text-transform: uppercase;
+      color: rgba(212, 232, 244, 0.72);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95);
+    }
+    .intro-bottom {
+      display: flex; flex-direction: column; align-items: center; gap: 12px;
+      width: min(360px, 82vw); pointer-events: none;
+    }
+    .intro-prog-track {
+      width: 100%; height: 2px; background: rgba(180, 218, 236, 0.16); overflow: hidden;
+    }
+    #introProgFill {
+      height: 100%; width: 6%;
+      background: linear-gradient(90deg, rgba(114, 214, 232, 0.75), rgba(243, 201, 91, 0.95));
+      box-shadow: 0 0 10px rgba(243, 201, 91, 0.55);
+      transition: width 220ms ease;
+    }
+    #introProgLabel {
+      font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase;
+      color: rgba(190, 216, 232, 0.65); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.96);
+    }
+    .intro-unrd {
+      margin-top: 6px; font-size: 13px; letter-spacing: 0.42em; padding-left: 0.42em;
+      color: rgba(164, 178, 190, 0.58); text-transform: uppercase;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.92);
+    }
+
+    /* Start Menu Ship Picker */
+    .ae-menu-center {
+      margin: auto 0; display: flex; align-items: flex-start; justify-content: space-between;
+      gap: 28px; flex-wrap: wrap; padding: 14px 0;
+    }
+    .ae-ship-picker {
+      width: min(370px, 88vw); display: flex; flex-direction: column; gap: 8px;
+      padding: 12px 14px; background: rgba(6, 14, 22, 0.52);
+      border: 1px solid rgba(176, 218, 236, 0.20); backdrop-filter: blur(8px);
+    }
+    .ae-ship-picker-head {
+      font-size: 10px; letter-spacing: 0.16em; color: var(--es-cyan); text-transform: uppercase;
+    }
+    .ae-ship-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .ae-ship-card {
+      padding: 9px 10px; text-align: left; font-family: var(--es-font-ui); cursor: pointer;
+      background: rgba(8, 18, 28, 0.66); border: 1px solid rgba(176, 218, 236, 0.22);
+      color: var(--es-text-primary); display: flex; flex-direction: column; gap: 4px;
+      transition: border-color 140ms, background 140ms, box-shadow 140ms;
+    }
+    .ae-ship-card:hover { border-color: var(--es-gold); background: rgba(243, 201, 91, 0.10); }
+    .ae-ship-card.active {
+      border-color: var(--es-gold-bright); background: rgba(243, 201, 91, 0.16);
+      box-shadow: 0 0 16px rgba(243, 201, 91, 0.24);
+    }
+    .ae-ship-name { font-size: 11px; letter-spacing: 0.08em; color: var(--es-gold-bright); text-transform: uppercase; }
+    .ae-ship-role { font-size: 8.5px; letter-spacing: 0.08em; color: var(--es-cyan); text-transform: uppercase; }
+    .ae-ship-stats { font-size: 9px; color: rgba(215, 232, 242, 0.78); line-height: 1.4; margin-top: 2px; }
+
+    /* EVERSPACE 2 Typographic Logo */
+    .ae-logo-wrap { display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+    .ae-logo-row { display: inline-flex; align-items: center; gap: 12px; width: fit-content; }
+    .ae-logo-title {
+      position: relative;
+      font-size: clamp(32px, 4.8vw, 58px);
+      letter-spacing: 0.24em;
+      line-height: 1;
+      color: #f4f9fc;
+      text-shadow: 0 0 24px rgba(180, 230, 255, 0.35), 0 4px 16px rgba(0, 0, 0, 0.75);
+      padding: 6px 0 8px;
+      border-top: 2px solid rgba(240, 248, 255, 0.85);
+      border-bottom: 2px solid rgba(240, 248, 255, 0.85);
+    }
+    .ae-logo-badge {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 6px 13px; font-size: clamp(20px, 2.8vw, 32px); line-height: 1;
+      background: #f4f9fc; color: #060d14; letter-spacing: 0.06em;
+      box-shadow: 0 0 20px rgba(244, 249, 252, 0.35);
+    }
+    .ae-logo-sub {
+      font-size: 12px; letter-spacing: var(--es-tracking-wide);
+      color: var(--es-text-secondary); text-transform: uppercase;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+    }
+
+    /* Start Menu */
+    .ae-menu-layout {
+      flex: 1; display: flex; flex-direction: column; justify-content: space-between;
+      padding: clamp(24px, 4.6vh, 52px) clamp(22px, 4vw, 60px) clamp(22px, 4vh, 42px);
+    }
+    .ae-menu-stack { width: min(370px, 82vw); display: flex; flex-direction: column; gap: 10px; margin: auto 0; padding: 18px 0; }
+    .ae-menu-stack:hover es-button[active]:not(:hover) .es-btn {
+      color: var(--es-text-secondary); background: var(--es-surface-0); border-color: var(--es-border-subtle); box-shadow: none;
+    }
+    .ae-menu-stack:hover es-button[active]:not(:hover) .es-btn::before { border-color: transparent; }
+    .ae-menu-stack:hover es-button[active]:not(:hover) .es-btn::after { background: transparent; }
+    .ae-menu-bottom {
+      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+      font-size: 12px; letter-spacing: var(--es-tracking-normal); color: rgba(210, 232, 244, 0.82);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+    }
+
+    /* ========================================================================
+       EVERSPACE 2 Minimalist Story HUD
+       ======================================================================== */
+    #flightHud { position: fixed; inset: 0; z-index: var(--es-z-hud); pointer-events: none; }
+    #flightHud[hidden] { display: none; }
+
+    #cockpitFrame { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 220ms var(--es-ease); }
+    #cockpitFrame.on { opacity: 1; }
+    #cockpitFrame svg { width: 100%; height: 100%; display: block; }
+
+    /* 3D Projected World Markers */
+    #markersLayer { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+    .ae-marker {
+      position: absolute; transform: translate(-50%, -50%);
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+      pointer-events: none; white-space: nowrap;
+    }
+    .ae-diamond {
+      width: 13px; height: 13px; border: 1.5px solid rgba(243, 201, 91, 0.85);
+      transform: rotate(45deg); background: rgba(6, 14, 22, 0.25);
+      box-shadow: 0 0 10px rgba(243, 201, 91, 0.28);
+    }
+    .ae-marker.station .ae-diamond { border-color: var(--es-cyan); box-shadow: 0 0 10px rgba(114, 214, 232, 0.35); }
+    .ae-marker.ally .ae-diamond { width: 10px; height: 10px; border-color: #7ee8d8; background: rgba(60, 180, 170, 0.14); }
+    .ae-marker.signal .ae-diamond { width: 11px; height: 11px; border-color: #d9a4ff; background: rgba(160, 90, 230, 0.16); box-shadow: 0 0 10px rgba(217, 164, 255, 0.45); }
+    .ae-marker.objective .ae-diamond { width: 16px; height: 16px; border-width: 2px; border-color: var(--es-gold-bright); background: rgba(243, 201, 91, 0.18); box-shadow: 0 0 14px rgba(243, 201, 91, 0.65); }
+    .ae-marker.star .ae-diamond { width: 15px; height: 15px; border-color: #ffcf64; background: rgba(255, 168, 56, 0.25); box-shadow: 0 0 14px rgba(255, 168, 56, 0.72); }
+    .ae-marker.star .ae-marker-lbl { color: #ffe08a; }
+    .ae-marker.enemy .ae-diamond { width: 11px; height: 11px; border-color: var(--es-danger); background: rgba(240, 101, 67, 0.18); }
+    .ae-marker.boss-zone .ae-diamond { width: 12px; height: 12px; border-width: 1.5px; border-color: #ffcf64; background: rgba(255, 132, 52, 0.24); box-shadow: 0 0 10px rgba(255, 168, 56, 0.55); }
+    .ae-marker.boss-zone .ae-marker-lbl { color: #ffe08a; font-size: 9px; }
+    .ae-marker.boss-zone .ae-hp-mini i { background: #ff9c38; }
+    .ae-marker.waypoint .ae-diamond,
+    .ae-marker.locked .ae-diamond { width: 17px; height: 17px; border-width: 2px; border-color: var(--es-gold-bright); box-shadow: 0 0 14px rgba(243, 201, 91, 0.6); }
+    .ae-marker-lbl {
+      font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
+      color: rgba(237, 245, 248, 0.88);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.96), 0 0 2px rgba(0, 0, 0, 0.95);
+    }
+    .ae-marker.enemy .ae-marker-lbl { color: #ffb3a1; }
+    .ae-marker.signal .ae-marker-lbl { color: #e6c8ff; }
+    .ae-hp-mini { width: 28px; height: 2px; background: rgba(0, 0, 0, 0.65); }
+    .ae-hp-mini i { display: block; height: 100%; background: var(--es-danger); }
+
+    /* Pixelarticons inline SVG crisp styling */
+    .px-ico { display: inline-block; vertical-align: middle; flex-shrink: 0; shape-rendering: crispEdges; filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.92)); }
+
+    /* Ultra-Minimalist Frameless Blur-Shadow HUD (No heavy boxes or harsh borders!) */
+    .hud-tl { position: absolute; top: 20px; left: 24px; display: flex; flex-direction: column; gap: 14px; max-width: 360px; }
+    .hud-vitals { display: flex; align-items: center; gap: 10px; }
+    .hud-emblem {
+      width: 26px; height: 26px; flex-shrink: 0; display: grid; place-items: center;
+      color: var(--es-gold); background: transparent; border: none;
+      filter: drop-shadow(0 0 8px rgba(243, 201, 91, 0.45)) drop-shadow(0 1px 6px rgba(0, 0, 0, 0.96));
+    }
+    .hud-bars { display: flex; flex-direction: column; gap: 4px; width: 210px; }
+    .hud-bar-track {
+      height: 4px; background: rgba(4, 10, 18, 0.38); border: none;
+      clip-path: polygon(0 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+      overflow: hidden; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.72);
+    }
+    .hud-bar-fill { height: 100%; transition: width 90ms linear; }
+    .hud-bar-fill.shield { background: linear-gradient(90deg, #3b9eff, #86e6ff); box-shadow: 0 0 8px rgba(114, 214, 232, 0.65); }
+    .hud-bar-fill.armor { background: linear-gradient(90deg, #d89028, #f8d465); }
+    .hud-bar-fill.hull { background: linear-gradient(90deg, #c63727, #f46c4a); }
+
+    .hud-mission { display: flex; flex-direction: column; gap: 4px; padding-left: 2px; }
+    .hud-mission-title {
+      display: flex; align-items: center; gap: 7px; font-size: 12px; letter-spacing: var(--es-tracking-wide);
+      color: var(--es-gold); text-transform: uppercase; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.96), 0 0 14px rgba(0, 0, 0, 0.75);
+    }
+    .hud-mission-title::before { content: ''; width: 6px; height: 6px; background: var(--es-gold); transform: rotate(45deg); flex-shrink: 0; box-shadow: 0 0 6px rgba(243, 201, 91, 0.75); }
+    .hud-mission-obj {
+      font-size: 11px; letter-spacing: 0.05em; color: rgba(235, 245, 250, 0.90); line-height: 1.4;
+      padding-left: 13px; text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98), 0 0 14px rgba(0, 0, 0, 0.75);
+    }
+    .wave-meter {
+      display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-left: 13px;
+      font-size: 10px; letter-spacing: 0.09em; color: var(--es-cyan); text-transform: uppercase;
+      text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98), 0 0 12px rgba(0, 0, 0, 0.75);
+    }
+    .wave-meter[hidden] { display: none; }
+    .wave-pips { display: inline-flex; align-items: center; gap: 4px; }
+    .wave-pips i {
+      display: block; width: 14px; height: 4px; background: rgba(180, 224, 240, 0.20);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+    }
+    .wave-pips i.done { background: var(--es-gold-bright); box-shadow: 0 0 8px rgba(243, 201, 91, 0.75); }
+    .wave-credits { display: inline-flex; align-items: center; gap: 4px; color: var(--es-gold-bright); }
+
+    /* Top-Right: Frameless Archive Link + Optional Telemetry */
+    .hud-tr { position: absolute; top: 20px; right: 24px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: auto; }
+    .hud-archive-btn {
+      position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px;
+      background: radial-gradient(ellipse closest-side, rgba(4, 10, 18, 0.42) 0%, rgba(4, 10, 18, 0) 100%);
+      border: none;
+      color: rgba(232, 244, 250, 0.92); font-family: var(--es-font-ui); font-size: 11px;
+      letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer;
+      text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98), 0 0 12px rgba(0, 0, 0, 0.82);
+      transition: color 140ms, transform 140ms;
+    }
+    .hud-archive-btn:hover { color: var(--es-gold-bright); transform: translateY(-1px); }
+    .hud-archive-btn.has-new { color: var(--es-gold-bright); }
+    #hudTelemetry {
+      display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px;
+      font-size: 10px; letter-spacing: 0.09em; color: rgba(220, 238, 248, 0.88);
+      background: radial-gradient(ellipse closest-side, rgba(4, 10, 18, 0.38) 0%, rgba(4, 10, 18, 0) 100%);
+      text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98), 0 0 12px rgba(0, 0, 0, 0.8);
+    }
+    #hudTelemetry[hidden] { display: none; }
+
+    /* Center Reticle + Virtual Cursor + 0..100% Throttle + Auto-Lock Target HUD + Edge Indicator */
+    #steerOverlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+    #reticle { position: absolute; left: 50%; top: 50%; width: 108px; height: 108px; transform: translate(-50%, -50%); pointer-events: none; }
+    #throttleWrap {
+      position: absolute; left: calc(50% + 62px); top: 50%; transform: translateY(-50%);
+      display: flex; flex-direction: column; align-items: center; gap: 3px; pointer-events: none;
+    }
+    .throttle-track { position: relative; width: 3px; height: 48px; background: rgba(6, 14, 22, 0.38); box-shadow: 0 0 6px rgba(0, 0, 0, 0.85); }
+    #throttleFill { position: absolute; left: 0; right: 0; bottom: 0; height: 35%; background: var(--es-green); box-shadow: 0 0 8px rgba(127, 224, 137, 0.65); }
+    #throttleVal { font-size: 9px; letter-spacing: 0.06em; color: rgba(225, 240, 248, 0.88); text-shadow: 0 1px 6px rgba(0, 0, 0, 0.98); }
+
+    /* Feathered soft blur halo helper (ZERO rectangular box edges!) */
+    .hud-soft-halo::before {
+      content: ''; position: absolute; inset: -10px -18px; z-index: -1; pointer-events: none;
+      background: radial-gradient(ellipse closest-side, rgba(4, 10, 18, 0.50) 0%, rgba(4, 10, 18, 0.18) 60%, rgba(4, 10, 18, 0) 100%);
+      backdrop-filter: blur(6px);
+      -webkit-mask-image: radial-gradient(ellipse closest-side, #000 45%, transparent 100%);
+      mask-image: radial-gradient(ellipse closest-side, #000 45%, transparent 100%);
+    }
+
+    /* Auto-Locked Enemy Target HUD (Cleanly centered directly ABOVE bottom speed/altitude strip!) */
+    #targetHud {
+      position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%);
+      min-width: 230px; max-width: min(380px, 68vw); padding: 6px 14px; isolation: isolate;
+      display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center;
+      background: transparent; pointer-events: none;
+    }
+    #targetHud::before {
+      content: ''; position: absolute; inset: -12px -24px; z-index: -1; pointer-events: none;
+      background: radial-gradient(ellipse closest-side, rgba(5, 11, 18, 0.52) 0%, rgba(5, 11, 18, 0.16) 62%, rgba(5, 11, 18, 0) 100%);
+      backdrop-filter: blur(6px);
+      -webkit-mask-image: radial-gradient(ellipse closest-side, #000 42%, transparent 100%);
+      mask-image: radial-gradient(ellipse closest-side, #000 42%, transparent 100%);
+    }
+    #targetHud[hidden] { display: none; }
+    .th-head {
+      display: inline-flex; align-items: center; gap: 7px; font-size: 11px; letter-spacing: 0.11em;
+      text-transform: uppercase; color: #ffba9e;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98), 0 0 14px rgba(0, 0, 0, 0.85);
+    }
+    #targetHud.is-boss .th-head { color: var(--es-gold-bright); }
+    .th-dist { color: var(--es-cyan); font-size: 10px; }
+    .th-sub {
+      font-size: 9px; letter-spacing: 0.09em; text-transform: uppercase; color: rgba(226, 240, 248, 0.88);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.98);
+    }
+    .th-bars { width: 200px; display: flex; flex-direction: column; gap: 3px; margin-top: 2px; }
+    .th-track { height: 3px; background: rgba(0, 0, 0, 0.46); overflow: hidden; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); }
+    .th-track[hidden] { display: none; }
+    #targetShieldFill { height: 100%; width: 0%; background: linear-gradient(90deg, #3b9eff, #86e6ff); box-shadow: 0 0 6px rgba(114, 214, 232, 0.7); }
+    #targetHpFill { height: 100%; width: 100%; background: linear-gradient(90deg, #d83626, #ff7c44, #ffd26b); box-shadow: 0 0 6px rgba(240, 101, 67, 0.65); }
+    .th-nums {
+      display: inline-flex; align-items: center; gap: 10px; font-size: 9px; letter-spacing: 0.08em;
+      color: rgba(240, 246, 250, 0.90); text-shadow: 0 1px 6px rgba(0, 0, 0, 0.98);
+    }
+
+    /* Off-Screen Directional Edge Marker for Locked Enemy */
+    #lockedEdgeIndicator {
+      position: absolute; transform: translate(-50%, -50%); pointer-events: none;
+      display: flex; flex-direction: column; align-items: center; gap: 2px;
+      color: #ff8a66;
+      filter: drop-shadow(0 0 8px rgba(240, 101, 67, 0.65)) drop-shadow(0 1px 6px rgba(0, 0, 0, 0.98));
+    }
+    #lockedEdgeIndicator.is-boss { color: var(--es-gold-bright); filter: drop-shadow(0 0 10px rgba(243, 201, 91, 0.72)) drop-shadow(0 1px 6px rgba(0, 0, 0, 0.98)); }
+    #lockedEdgeIndicator[hidden] { display: none; }
+    #lockedEdgeArrow { display: grid; place-items: center; transition: transform 45ms linear; }
+    #lockedEdgeLabel {
+      font-size: 9px; letter-spacing: 0.09em; text-transform: uppercase; white-space: nowrap;
+      text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98), 0 0 12px rgba(0, 0, 0, 0.85);
+    }
+
+    #cruisePrompt {
+      position: absolute; left: 50%; top: calc(50% + 74px); transform: translateX(-50%);
+      padding: 5px 16px; display: inline-flex; align-items: center; gap: 7px;
+      background: radial-gradient(ellipse closest-side, rgba(6, 14, 22, 0.46) 0%, rgba(6, 14, 22, 0) 100%);
+      border: none; font-size: 11px; letter-spacing: var(--es-tracking-wide);
+      text-transform: uppercase; color: var(--es-gold-bright);
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98), 0 0 14px rgba(243, 201, 91, 0.35);
+      pointer-events: none;
+    }
+    #cruisePrompt[hidden] { display: none; }
+
+    /* Contextual Center-Top Strip (Ultra-clean frameless floating typography!) */
+    #hudBanner {
+      position: absolute; top: 18px; left: 50%; transform: translateX(-50%);
+      max-width: min(500px, 52vw);
+      display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
+    }
+    .hud-zone-pill { font-size: 11px; letter-spacing: var(--es-tracking-wide); text-transform: uppercase; color: rgba(232, 244, 250, 0.92); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98), 0 0 16px rgba(0, 0, 0, 0.85); }
+    .hud-zone-pill b { color: var(--es-gold); font-weight: 400; }
+    #bossBarBox {
+      position: relative; width: min(440px, 54vw); padding: 6px 14px; isolation: isolate;
+      background: transparent; border: none; display: flex; flex-direction: column; gap: 4px;
+    }
+    #bossBarBox::before {
+      content: ''; position: absolute; inset: -10px -24px; z-index: -1; pointer-events: none;
+      background: radial-gradient(ellipse closest-side, rgba(18, 6, 10, 0.52) 0%, rgba(18, 6, 10, 0) 100%);
+      backdrop-filter: blur(5px);
+      -webkit-mask-image: radial-gradient(ellipse closest-side, #000 45%, transparent 100%);
+      mask-image: radial-gradient(ellipse closest-side, #000 45%, transparent 100%);
+    }
+    #bossBarBox[hidden] { display: none; }
+    .boss-bar-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 11px; letter-spacing: 0.1em; color: #ffba9e; text-transform: uppercase; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98); }
+    .boss-shield-track { height: 3px; background: rgba(0, 0, 0, 0.45); overflow: hidden; }
+    .boss-shield-track[hidden] { display: none; }
+    #bossShieldFill { height: 100%; width: 100%; background: linear-gradient(90deg, #3b9eff, #86e6ff); transition: width 90ms linear; }
+    .boss-bar-track { height: 5px; background: rgba(0, 0, 0, 0.48); overflow: hidden; }
+    #bossBarFill { height: 100%; width: 100%; background: linear-gradient(90deg, #b8241c, #ff7038, #ffd068); transition: width 90ms linear; }
+    .boss-zones-strip { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 2px; }
+    .boss-zone-chip {
+      padding: 1px 4px; font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase;
+      background: transparent; border: none; color: #ffe39e;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.98);
+    }
+    .boss-zone-chip.dead { color: rgba(240, 128, 104, 0.52); text-decoration: line-through; }
+
+    #cruiseEventBanner {
+      position: relative; padding: 6px 18px; display: inline-flex; flex-direction: column; align-items: center; gap: 4px; isolation: isolate;
+      background: radial-gradient(ellipse closest-side, rgba(12, 16, 28, 0.52) 0%, rgba(12, 16, 28, 0) 100%);
+      border: none; text-transform: uppercase;
+    }
+    #cruiseEventBanner[hidden] { display: none; }
+    .ce-title { font-size: 11px; letter-spacing: 0.12em; color: #ffe69a; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98); }
+    #cruiseEventBanner.danger .ce-title { color: #ff9c7a; }
+    .ce-sub { font-size: 10px; letter-spacing: 0.1em; color: var(--es-cyan); display: flex; align-items: center; gap: 7px; text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98); }
+    .ce-bar { width: 210px; height: 2px; background: rgba(255, 255, 255, 0.15); overflow: hidden; }
+    #ceFill { height: 100%; width: 100%; background: linear-gradient(90deg, #72d6e8, #ffe07d); }
+    #hudAlert {
+      padding: 5px 18px; background: radial-gradient(ellipse closest-side, rgba(6, 14, 22, 0.44) 0%, rgba(6, 14, 22, 0) 100%);
+      border: none; font-size: 11px; letter-spacing: var(--es-tracking-wide);
+      text-transform: uppercase; color: var(--es-gold-bright);
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98), 0 0 14px rgba(0, 0, 0, 0.85);
+    }
+    #hudAlert[hidden] { display: none; }
+    #agcasBadge {
+      padding: 4px 16px; background: radial-gradient(ellipse closest-side, rgba(24, 12, 4, 0.46) 0%, rgba(24, 12, 4, 0) 100%);
+      border: none; font-size: 10px; letter-spacing: 0.12em; color: #ffcf72;
+      text-transform: uppercase; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98);
+    }
+    #agcasBadge[hidden] { display: none; }
+    #reentryBox {
+      width: 230px; padding: 5px 14px; background: radial-gradient(ellipse closest-side, rgba(18, 10, 12, 0.46) 0%, rgba(18, 10, 12, 0) 100%);
+      border: none; display: flex; flex-direction: column; gap: 3px;
+    }
+    #reentryBox[hidden] { display: none; }
+    .reentry-row { display: flex; justify-content: space-between; font-size: 10px; letter-spacing: 0.09em; color: #ffbe7a; text-transform: uppercase; text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98); }
+    .reentry-track { height: 3px; background: rgba(0, 0, 0, 0.45); overflow: hidden; }
+    #reentryFill { height: 100%; width: 0%; background: linear-gradient(90deg, #ff6c1e, #ffe07d); }
+    #hudToast {
+      margin-top: 2px; padding: 5px 18px;
+      background: radial-gradient(ellipse closest-side, rgba(6, 16, 24, 0.46) 0%, rgba(6, 16, 24, 0) 100%);
+      border: none;
+      font-size: 11px; letter-spacing: 0.08em; color: var(--es-cyan); text-transform: uppercase;
+      line-height: 1.35; opacity: 0; transition: opacity 220ms ease;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98), 0 0 14px rgba(0, 0, 0, 0.82);
+    }
+    #hudToast.show { opacity: 1; }
+
+    /* Live In-Flight VHF Radio Comms (Frameless feathered blur & shadow!) */
+    #radioFeed {
+      position: absolute; right: 24px; top: 76px; width: min(360px, 38vw); isolation: isolate;
+      display: flex; flex-direction: column; gap: 8px; padding: 8px 12px;
+      background: transparent;
+      border: none; border-left: 2px solid var(--es-cyan);
+      pointer-events: auto; opacity: 0; transform: translateX(14px);
+      transition: opacity 240ms ease, transform 240ms ease;
+    }
+    #radioFeed::before {
+      content: ''; position: absolute; inset: -10px -14px; z-index: -1; pointer-events: none;
+      background: radial-gradient(ellipse closest-side, rgba(5, 13, 22, 0.54) 0%, rgba(5, 13, 22, 0.16) 68%, rgba(5, 13, 22, 0) 100%);
+      backdrop-filter: blur(6px);
+      -webkit-mask-image: radial-gradient(ellipse closest-side, #000 45%, transparent 100%);
+      mask-image: radial-gradient(ellipse closest-side, #000 45%, transparent 100%);
+    }
+    #radioFeed:not(.show) { pointer-events: none; }
+    #radioFeed.show { opacity: 1; transform: translateX(0); }
+    .radio-top { display: flex; align-items: flex-start; gap: 11px; }
+    .avatar-box {
+      position: relative; width: 48px; height: 48px; flex-shrink: 0; overflow: hidden;
+      border: 1px solid rgba(243, 201, 91, 0.45); background: radial-gradient(circle at 40% 30%, #163042, #071018);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.72);
+    }
+    .avatar-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .avatar-box img[hidden] { display: none; }
+    .avatar-ph {
+      position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; padding: 4px; font-size: 7px; letter-spacing: 0.08em; color: rgba(180, 224, 240, 0.75);
+      background: repeating-linear-gradient(0deg, rgba(114,214,232,0.06) 0 1px, transparent 1px 4px);
+    }
+    .avatar-ph[hidden] { display: none; }
+    .avatar-ph b { font-size: 13px; color: var(--es-gold); margin-bottom: 2px; font-weight: 400; }
+    .radio-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    #radioTag { font-size: 10px; letter-spacing: 0.11em; color: var(--es-cyan); text-transform: uppercase; text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98); }
+    #radioText { font-size: 11px; line-height: 1.44; color: rgba(242, 248, 252, 0.95); text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98), 0 0 12px rgba(0, 0, 0, 0.85); }
+    #radioChoices { display: flex; flex-direction: column; gap: 5px; padding-top: 5px; border-top: 1px solid rgba(180, 220, 240, 0.16); }
+    #radioChoices[hidden] { display: none; }
+    .radio-opt {
+      display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 5px 6px;
+      background: rgba(8, 18, 28, 0.34); border: none; border-left: 2px solid rgba(243, 201, 91, 0.52);
+      color: var(--es-text-primary); font-family: var(--es-font-ui); font-size: 10px; line-height: 1.32;
+      cursor: pointer; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.98); transition: background 120ms, border-color 120ms;
+    }
+    .radio-opt:hover { background: rgba(243, 201, 91, 0.18); border-left-color: var(--es-gold-bright); }
+
+    /* Bottom Frameless Minimalist Speed / Altitude Readout (Ultra-clean space view!) */
+    .hud-bottom {
+      position: absolute; left: 24px; right: 24px; bottom: 16px;
+      display: flex; align-items: flex-end; justify-content: center; gap: 16px;
+    }
+    .hud-slots { display: none; }
+
+    /* ========================================================================
+       Seamless 4-Level GTA-V Style 3D Map Overlay ([M] / [TAB])
+       ======================================================================== */
+    #map3dOverlay {
+      position: fixed; inset: 0; z-index: 54; pointer-events: auto;
+      overflow: hidden; opacity: 0;
+    }
+    #map3dOverlay[hidden] { display: none; }
+    #map3dSvg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #map3dMarkers { position: absolute; inset: 0; pointer-events: none; }
+
+    .map3d-node {
+      position: absolute; transform: translate(-50%, -50%); pointer-events: auto;
+      background: transparent; border: none; padding: 4px 6px; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; gap: 2px;
+      font-family: var(--es-font-ui); white-space: nowrap; transition: opacity 160ms, transform 140ms;
+    }
+    .map3d-node:hover { transform: translate(-50%, -50%) scale(1.08); }
+    .map3d-node.dimmed { opacity: 0.36; }
+    .map3d-dot {
+      width: 11px; height: 11px; border: 1.5px solid var(--node-col, #edf5f8);
+      background: rgba(6, 14, 22, 0.55); transform: rotate(45deg);
+      box-shadow: 0 0 10px rgba(114, 214, 232, 0.4);
+    }
+    .map3d-node.planet .map3d-dot { border-radius: 50%; transform: none; border-color: #ffe28a; width: 12px; height: 12px; }
+    .map3d-node.station .map3d-dot { border-color: var(--es-cyan); }
+    .map3d-node.star .map3d-dot { border-radius: 50%; transform: none; border-color: #ffcf64; background: rgba(255, 196, 86, 0.45); width: 14px; height: 14px; box-shadow: 0 0 16px rgba(255, 180, 66, 0.8); }
+    .map3d-node.signal .map3d-dot { border-color: #d9a4ff; width: 9px; height: 9px; }
+    .map3d-node.ship .map3d-dot { border-color: #7fe089; background: rgba(127, 224, 137, 0.32); }
+    .map3d-node.system .map3d-dot {
+      border-radius: 50%; transform: none; width: 18px; height: 18px;
+      border-width: 2px; border-color: var(--node-col, #ffe08a);
+      background: radial-gradient(circle, #fffbe8 0%, var(--node-col, #f3c95b) 55%, transparent 100%);
+      box-shadow: 0 0 22px var(--node-col, rgba(243, 201, 91, 0.8));
+    }
+    .map3d-node.blackhole .map3d-dot {
+      border-radius: 50%; transform: none; width: 24px; height: 24px;
+      border: 2px solid #ffb347;
+      background: radial-gradient(circle, #020204 0%, #050304 46%, rgba(255, 142, 32, 0.85) 74%, transparent 100%);
+      box-shadow: 0 0 26px rgba(255, 148, 36, 0.92), inset 0 0 8px rgba(0, 0, 0, 0.98);
+    }
+    .map3d-node.uncharted { opacity: 0.72; }
+    .map3d-node.uncharted:hover, .map3d-node.uncharted.selected { opacity: 1; }
+    .map3d-node.uncharted .map3d-dot {
+      border-radius: 50%; transform: none; width: 18px; height: 18px;
+      display: grid; place-items: center;
+      background: #06080c; border: 1.5px solid rgba(168, 194, 212, 0.56);
+      color: rgba(214, 232, 244, 0.88); font-size: 10px; line-height: 1; font-weight: 700;
+      box-shadow: 0 0 10px rgba(0, 0, 0, 0.92);
+    }
+    .map3d-node.uncharted .map3d-lbl {
+      font-size: 9px; color: rgba(186, 206, 220, 0.78);
+    }
+    .map3d-node.selected .map3d-dot,
+    .map3d-node.waypoint .map3d-dot {
+      border-color: var(--es-gold-bright); border-width: 2px;
+      box-shadow: 0 0 16px rgba(243, 201, 91, 0.82);
+    }
+    .map3d-lbl {
+      font-size: 10px; letter-spacing: 0.11em; text-transform: uppercase;
+      color: #edf5f8; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98), 0 0 14px rgba(0, 0, 0, 0.85);
+    }
+    .map3d-node.selected .map3d-lbl { color: var(--es-gold-bright); }
+    .map3d-sub {
+      font-size: 8.5px; letter-spacing: 0.09em; text-transform: uppercase;
+      color: rgba(182, 220, 238, 0.82); text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98);
+    }
+
+    .map3d-top {
+      position: absolute; top: 18px; left: 22px; right: 22px;
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 14px;
+      pointer-events: none;
+    }
+    .map3d-title-box { display: flex; flex-direction: column; gap: 3px; }
+    .map3d-title {
+      font-size: 14px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--es-gold-bright);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.98);
+    }
+    .map3d-pause-badge {
+      font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--es-cyan);
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98);
+    }
+    .map3d-top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; pointer-events: auto; }
+    .map3d-chip-btn {
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px;
+      background: rgba(6, 15, 24, 0.68); border: 1px solid rgba(176, 218, 236, 0.28);
+      backdrop-filter: blur(8px); color: var(--es-text-primary);
+      font-family: var(--es-font-ui); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase;
+      cursor: pointer; transition: border-color 140ms, color 140ms, background 140ms;
+    }
+    .map3d-chip-btn:hover { border-color: var(--es-gold-bright); color: var(--es-gold-bright); background: rgba(243, 201, 91, 0.14); }
+
+    .map3d-card {
+      position: absolute; right: 22px; top: 76px; width: min(330px, 86vw);
+      padding: 15px 16px; display: flex; flex-direction: column; gap: 10px;
+      background: rgba(6, 15, 24, 0.76); border: 1px solid rgba(243, 201, 91, 0.36);
+      border-left: 2px solid var(--es-gold); backdrop-filter: blur(10px);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.62); pointer-events: auto;
+    }
+    .map3d-card[hidden] { display: none; }
+    .map3d-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    #map3dCardTitle { font-size: 15px; letter-spacing: 0.12em; color: var(--es-gold-bright); text-transform: uppercase; }
+    #map3dCardType { font-size: 10px; letter-spacing: 0.1em; color: var(--es-cyan); text-transform: uppercase; margin-top: 2px; }
+    #map3dCardClose {
+      background: transparent; border: none; color: rgba(200, 224, 236, 0.65); cursor: pointer;
+      font-family: var(--es-font-ui); font-size: 13px; padding: 0 4px;
+    }
+    #map3dCardClose:hover { color: var(--es-gold-bright); }
+    #map3dCardDist { font-size: 10px; letter-spacing: 0.12em; color: var(--es-gold); text-transform: uppercase; }
+    #map3dCardDesc { font-size: 11px; line-height: 1.48; color: var(--es-text-secondary); }
+    .map3d-card-actions { display: flex; flex-direction: column; gap: 7px; margin-top: 2px; }
+    .map3d-act-btn {
+      padding: 8px 12px; width: 100%; font-family: var(--es-font-ui); font-size: 11px;
+      letter-spacing: 0.11em; text-transform: uppercase; cursor: pointer;
+      background: rgba(10, 24, 36, 0.85); border: 1px solid rgba(176, 218, 236, 0.34);
+      color: var(--es-text-primary); transition: border-color 140ms, background 140ms, color 140ms;
+    }
+    .map3d-act-btn.primary { border-color: rgba(243, 201, 91, 0.65); color: var(--es-gold-bright); background: rgba(243, 201, 91, 0.14); }
+    .map3d-act-btn:hover:not(:disabled) { border-color: var(--es-gold-bright); background: rgba(243, 201, 91, 0.22); color: #fff6d6; }
+    .map3d-act-btn:disabled { opacity: 0.38; cursor: not-allowed; }
+    .map3d-act-btn[hidden] { display: none; }
+    #map3dCardHint { font-size: 10px; color: #ffab8c; letter-spacing: 0.06em; min-height: 14px; }
+
+    .map3d-bottom {
+      position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
+      display: flex; flex-direction: column; align-items: center; gap: 7px;
+      pointer-events: none;
+    }
+    .map3d-scale-bar {
+      display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px;
+      background: rgba(6, 15, 24, 0.72); border: 1px solid rgba(176, 218, 236, 0.26);
+      backdrop-filter: blur(8px); pointer-events: auto;
+    }
+    .map3d-lvl-btn {
+      padding: 4px 9px; background: transparent; border: 1px solid transparent;
+      color: rgba(205, 226, 238, 0.72); font-family: var(--es-font-ui);
+      font-size: 10px; letter-spacing: 0.11em; text-transform: uppercase; cursor: pointer;
+    }
+    .map3d-lvl-btn:hover:not(:disabled) { color: var(--es-gold-bright); }
+    .map3d-lvl-btn.active { color: var(--es-gold-bright); border-color: rgba(243, 201, 91, 0.55); background: rgba(243, 201, 91, 0.14); }
+    .map3d-lvl-btn:disabled { opacity: 0.28; cursor: not-allowed; }
+    #map3dDist {
+      margin-left: 8px; padding-left: 10px; border-left: 1px solid rgba(176, 218, 236, 0.22);
+      font-size: 10px; letter-spacing: 0.12em; color: var(--es-cyan); text-transform: uppercase;
+    }
+    .map3d-hints {
+      font-size: 9px; letter-spacing: 0.11em; text-transform: uppercase;
+      color: rgba(206, 228, 240, 0.68); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98);
+      white-space: nowrap;
+    }
+    .map3d-sys-tabs {
+      display: inline-flex; align-items: center; gap: 4px; padding: 3px 5px;
+      background: rgba(6, 15, 24, 0.68); border: 1px solid rgba(176, 218, 236, 0.24);
+      backdrop-filter: blur(8px); pointer-events: auto;
+    }
+    .map3d-sys-tab {
+      padding: 4px 10px; background: transparent; border: 1px solid transparent;
+      color: rgba(205, 226, 238, 0.72); font-family: var(--es-font-ui);
+      font-size: 10px; letter-spacing: 0.11em; text-transform: uppercase; cursor: pointer;
+      transition: color 130ms, border-color 130ms, background 130ms;
+    }
+    .map3d-sys-tab:hover { color: var(--es-gold-bright); }
+    .map3d-sys-tab.active {
+      color: var(--es-gold-bright); border-color: rgba(243, 201, 91, 0.56);
+      background: rgba(243, 201, 91, 0.15);
+    }
+    .map3d-sys-tab.current::after {
+      content: ' · ЗДЕСЬ'; color: var(--es-cyan); font-size: 8px;
+    }
+
+    /* ========================================================================
+       Interactive 3D Station Hangar Overlay & Cinema Docking Curtain
+       ======================================================================== */
+    #hangarFade {
+      position: fixed; inset: 0; z-index: 68; background: #020509;
+      pointer-events: none; opacity: 0;
+    }
+    #hangarFade[hidden] { display: none; }
+    #hangarOverlay {
+      position: fixed; inset: 0; z-index: 56; pointer-events: auto; cursor: grab;
+    }
+    #hangarOverlay:active { cursor: grabbing; }
+    #hangarOverlay[hidden] { display: none; }
+    #hangarCineBanner {
+      position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%);
+      padding: 6px 22px; pointer-events: none;
+      background: radial-gradient(ellipse closest-side, rgba(4, 12, 22, 0.65) 0%, rgba(4, 12, 22, 0) 100%);
+      font-size: 12px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--es-gold-bright);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.98);
+    }
+    #hangarCineBanner[hidden] { display: none; }
+    #hangarOrbitHint {
+      position: absolute; left: 26px; bottom: 22px; pointer-events: none;
+      font-size: 10px; letter-spacing: 0.13em; text-transform: uppercase;
+      color: rgba(208, 232, 246, 0.78); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98);
+    }
+    #hangarOrbitHint[hidden] { display: none; }
+    .hangar-panel {
+      position: absolute; right: 22px; top: 22px; bottom: 22px; width: min(368px, 88vw);
+      display: flex; flex-direction: column; gap: 10px; padding: 16px;
+      background: rgba(6, 15, 24, 0.74); border: 1px solid rgba(176, 218, 236, 0.26);
+      border-left: 2px solid var(--es-gold); backdrop-filter: blur(11px);
+      box-shadow: 0 16px 42px rgba(0, 0, 0, 0.65); cursor: default;
+    }
+    .hangar-panel[hidden] { display: none; }
+    .h-head { display: flex; flex-direction: column; gap: 3px; border-bottom: 1px solid rgba(176, 218, 236, 0.16); padding-bottom: 10px; }
+    #hangarStationName { font-size: 16px; letter-spacing: 0.16em; color: var(--es-gold-bright); text-transform: uppercase; }
+    #hangarSystemSub { font-size: 10px; letter-spacing: 0.12em; color: var(--es-cyan); text-transform: uppercase; }
+    .h-meta { display: flex; justify-content: space-between; font-size: 10px; letter-spacing: 0.11em; color: rgba(226, 240, 248, 0.88); margin-top: 4px; }
+    .h-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .h-tab-btn {
+      padding: 7px 6px; background: rgba(10, 22, 34, 0.65); border: 1px solid rgba(176, 218, 236, 0.22);
+      color: rgba(208, 228, 240, 0.76); font-family: var(--es-font-ui); font-size: 10px;
+      letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer;
+    }
+    .h-tab-btn.active { border-color: var(--es-gold-bright); color: var(--es-gold-bright); background: rgba(243, 201, 91, 0.14); }
+    #hangarTabBody { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
+    .h-sec-title { font-size: 10px; letter-spacing: 0.14em; color: var(--es-cyan); text-transform: uppercase; }
+    .h-ship-list { display: flex; flex-direction: column; gap: 8px; }
+    .h-ship-opt {
+      padding: 10px 11px; text-align: left; font-family: var(--es-font-ui); cursor: pointer;
+      background: rgba(8, 18, 28, 0.72); border: 1px solid rgba(176, 218, 236, 0.22);
+      color: var(--es-text-primary); display: flex; flex-direction: column; gap: 3px;
+      transition: border-color 140ms, background 140ms;
+    }
+    .h-ship-opt:hover { border-color: var(--es-gold); }
+    .h-ship-opt.active { border-color: var(--es-gold-bright); background: rgba(243, 201, 91, 0.14); box-shadow: 0 0 14px rgba(243, 201, 91, 0.20); }
+    .h-ship-title { font-size: 12px; letter-spacing: 0.1em; color: var(--es-gold-bright); }
+    .h-ship-role { font-size: 9px; letter-spacing: 0.1em; color: var(--es-cyan); }
+    .h-ship-desc { font-size: 10px; color: var(--es-text-secondary); line-height: 1.38; margin: 2px 0; }
+    .h-ship-metrics { display: flex; gap: 8px; flex-wrap: wrap; font-size: 9px; color: rgba(226, 240, 248, 0.88); }
+    .h-status-box { padding: 8px 10px; background: rgba(6, 14, 22, 0.65); border: 1px solid rgba(176, 218, 236, 0.16); font-size: 10px; line-height: 1.55; }
+    .h-action-btn {
+      padding: 9px 12px; width: 100%; font-family: var(--es-font-ui); font-size: 10px; letter-spacing: 0.11em;
+      text-transform: uppercase; cursor: pointer; background: rgba(16, 40, 56, 0.82);
+      border: 1px solid rgba(114, 214, 232, 0.45); color: var(--es-cyan);
+    }
+    .h-action-btn:hover:not(:disabled) { border-color: var(--es-gold-bright); color: var(--es-gold-bright); }
+    .h-action-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .h-rows { display: flex; flex-direction: column; gap: 7px; }
+    .h-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 9px;
+      background: rgba(8, 18, 28, 0.66); border: 1px solid rgba(176, 218, 236, 0.16);
+    }
+    .h-row-title { font-size: 10px; letter-spacing: 0.08em; color: #edf5f8; }
+    .h-row-sub { font-size: 9px; color: var(--es-text-secondary); margin-top: 2px; }
+    .h-btn-pair { display: inline-flex; gap: 5px; flex-shrink: 0; }
+    .h-mini-btn {
+      padding: 5px 8px; font-family: var(--es-font-ui); font-size: 10px; cursor: pointer;
+      background: rgba(243, 201, 91, 0.14); border: 1px solid rgba(243, 201, 91, 0.5); color: var(--es-gold-bright);
+    }
+    .h-mini-btn.sell { background: rgba(114, 214, 232, 0.12); border-color: rgba(114, 214, 232, 0.45); color: var(--es-cyan); }
+    .h-mini-btn:disabled { opacity: 0.34; cursor: not-allowed; }
+    .h-launch-btn {
+      padding: 11px 14px; width: 100%; font-family: var(--es-font-ui); font-size: 12px; letter-spacing: 0.16em;
+      text-transform: uppercase; cursor: pointer;
+      background: linear-gradient(90deg, rgba(243, 201, 91, 0.22), rgba(114, 214, 232, 0.22));
+      border: 1px solid var(--es-gold-bright); color: #fff7dc;
+      box-shadow: 0 0 20px rgba(243, 201, 91, 0.22);
+    }
+    .h-launch-btn:hover { background: rgba(243, 201, 91, 0.32); }
+    .hud-slot {
+      position: relative; min-width: 52px; display: flex; flex-direction: column; align-items: center; gap: 3px;
+      padding: 6px 8px; background: radial-gradient(ellipse closest-side, rgba(4, 10, 18, 0.42) 0%, rgba(4, 10, 18, 0) 100%);
+      border: none; text-align: center; opacity: 0.62;
+      transition: opacity 140ms, color 140ms, transform 140ms;
+    }
+    .hud-slot.active { opacity: 1; }
+    .hud-slot-icon { color: var(--es-gold); line-height: 1; display: grid; place-items: center; }
+    .hud-slot.active .hud-slot-icon { color: var(--es-gold-bright); filter: drop-shadow(0 0 8px rgba(243, 201, 91, 0.45)); }
+    .hud-slot-name { font-size: 8px; letter-spacing: 0.08em; color: rgba(215, 232, 242, 0.88); text-transform: uppercase; text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98), 0 0 10px rgba(0, 0, 0, 0.82); }
+    .hud-slot-val { font-size: 10px; color: var(--es-text-primary); text-shadow: 0 1px 7px rgba(0, 0, 0, 0.98), 0 0 10px rgba(0, 0, 0, 0.82); }
+    .hud-center-readout {
+      display: inline-flex; align-items: center; gap: 12px; padding: 5px 18px;
+      background: radial-gradient(ellipse closest-side, rgba(4, 10, 18, 0.38) 0%, rgba(4, 10, 18, 0) 100%);
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: rgba(232, 244, 250, 0.92); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98), 0 0 14px rgba(0, 0, 0, 0.82);
+    }
+
+    /* ========================================================================
+       Cinematic External-Image Cutscene Player (Galaxy on Fire 2 / EVERSPACE 2)
+       ======================================================================== */
+    #cutsceneOverlay {
+      position: fixed; inset: 0; z-index: 62; background: #03060a;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: clamp(14px, 3vh, 34px) clamp(16px, 4vw, 48px); gap: 14px;
+    }
+    #cutsceneOverlay[hidden] { display: none; }
+    .cs-header {
+      width: min(920px, 94vw); display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      font-size: 11px; letter-spacing: var(--es-tracking-wide); color: rgba(243, 201, 91, 0.86); text-transform: uppercase;
+    }
+    .cs-frame {
+      position: relative; width: min(920px, 94vw); aspect-ratio: 16 / 8.2;
+      border: 1px solid rgba(190, 224, 240, 0.32); background: #060b12;
+      box-shadow: 0 0 56px rgba(0, 0, 0, 0.96), 0 0 28px rgba(114, 214, 232, 0.10);
+      overflow: hidden; cursor: pointer;
+    }
+    #csImg { width: 100%; height: 100%; object-fit: cover; display: block; animation: csPan 22s ease-in-out infinite alternate; }
+    #csImg[hidden] { display: none; }
+    @keyframes csPan { from { transform: scale(1.02) translate(0, 0); } to { transform: scale(1.07) translate(-1.2%, -0.8%); } }
+    .cs-placeholder {
+      position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 10px; padding: 24px; text-align: center;
+      background: radial-gradient(circle at 50% 42%, var(--cs-tint-b, #163042), var(--cs-tint-a, #060d14) 78%);
+    }
+    .cs-placeholder[hidden] { display: none; }
+    .cs-placeholder::before {
+      content: ''; position: absolute; inset: 14px; border: 1px dashed rgba(190, 228, 244, 0.22); pointer-events: none;
+    }
+    .cs-ph-tag { font-size: 10px; letter-spacing: 0.18em; color: var(--es-cyan); text-transform: uppercase; }
+    .cs-ph-title { font-size: clamp(14px, 2vw, 20px); letter-spacing: 0.14em; color: var(--es-gold-bright); text-transform: uppercase; max-width: 82%; }
+    .cs-ph-file { font-size: 11px; color: rgba(205, 226, 238, 0.65); padding: 4px 10px; border: 1px solid rgba(190, 226, 244, 0.22); background: rgba(4, 10, 16, 0.55); }
+    .cs-dialogue {
+      width: min(920px, 94vw); min-height: 102px; padding: 13px 16px;
+      display: flex; align-items: flex-start; gap: 15px;
+      background: rgba(8, 16, 24, 0.78); border-top: 1px solid rgba(243, 201, 91, 0.36);
+      border-bottom: 1px solid rgba(180, 218, 236, 0.18);
+    }
+    .cs-dialogue .avatar-box { width: 68px; height: 68px; }
+    .cs-text-col { flex: 1; display: flex; flex-direction: column; gap: 6px; }
+    #csSpeaker { font-size: 13px; letter-spacing: var(--es-tracking-wide); color: var(--es-gold-bright); text-transform: uppercase; }
+    #csText { font-size: 14px; line-height: 1.54; color: #edf5f8; letter-spacing: 0.025em; }
+    #csChoices { width: min(920px, 94vw); display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+    #csChoices[hidden] { display: none; }
+    .cs-choice-btn {
+      padding: 12px 15px; text-align: left; font-family: var(--es-font-ui); cursor: pointer;
+      background: rgba(10, 22, 32, 0.86); border: 1px solid rgba(243, 201, 91, 0.56);
+      color: var(--es-text-primary); display: flex; flex-direction: column; gap: 5px;
+      transition: background 140ms, border-color 140ms, box-shadow 140ms;
+    }
+    .cs-choice-btn:hover { background: rgba(243, 201, 91, 0.16); border-color: var(--es-gold-bright); box-shadow: var(--es-gold-glow); }
+    .cs-choice-lbl { font-size: 12px; letter-spacing: 0.05em; color: var(--es-gold-bright); line-height: 1.35; }
+    .cs-choice-sub { font-size: 10px; letter-spacing: 0.08em; color: var(--es-cyan); text-transform: uppercase; }
+    .cs-controls {
+      width: min(920px, 94vw); display: flex; justify-content: space-between; align-items: center;
+      font-size: 11px; letter-spacing: 0.1em; color: rgba(200, 224, 236, 0.72); text-transform: uppercase;
+    }
+    .cs-btn-link {
+      background: transparent; border: none; color: rgba(210, 230, 240, 0.82); font-family: var(--es-font-ui);
+      font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; padding: 4px 8px;
+    }
+    .cs-btn-link:hover { color: var(--es-gold-bright); }
+
+    /* Tactical Terminal (Map / Archive / Settings) */
+    .ae-modal-wrap {
+      flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+      width: min(1080px, 95vw); margin: 0 auto;
+      padding: clamp(12px, 2vh, 22px) 0 14px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    .ae-modal-head { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+    .ae-modal-title { margin: 0; font-size: clamp(20px, 2.6vw, 30px); letter-spacing: var(--es-tracking-ultra); text-transform: uppercase; }
+    .ae-modal-sub { font-size: 11px; letter-spacing: var(--es-tracking-wide); color: var(--es-text-muted); text-transform: uppercase; }
+    .ae-map-layout { display: grid; grid-template-columns: minmax(320px, 1.45fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
+    #systemMapSvg {
+      width: 100%; aspect-ratio: 16 / 10; display: block;
+      background: radial-gradient(circle at 50% 50%, rgba(16, 42, 58, 0.55), rgba(4, 10, 16, 0.92));
+      border: 1px solid var(--es-border); cursor: crosshair;
+    }
+    .map-node { cursor: pointer; }
+    .map-node:hover circle, .map-node:hover polygon { stroke: var(--es-gold-bright); stroke-width: 2; }
+    .ae-archive-layout { display: grid; grid-template-columns: minmax(260px, 0.85fr) minmax(340px, 1.35fr); gap: 16px; align-items: start; }
+    .ae-log-card {
+      padding: 12px 14px; background: rgba(7, 16, 24, 0.68); border: 1px solid var(--es-border-subtle);
+      border-left: 2px solid var(--es-gold); display: flex; flex-direction: column; gap: 6px;
+    }
+    .ae-log-title { font-size: 12px; letter-spacing: 0.08em; color: var(--es-gold-bright); text-transform: uppercase; }
+    .ae-log-author { font-size: 10px; letter-spacing: 0.08em; color: var(--es-cyan); text-transform: uppercase; }
+    .ae-log-body { font-size: 12px; line-height: 1.5; color: var(--es-text-secondary); }
+    .ae-stats-3col { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .ae-keys-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 16px; margin-top: 12px; }
+    .ae-key-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; background: rgba(6, 15, 22, 0.56); border: 1px solid var(--es-border-subtle); font-size: 11px; color: var(--es-text-secondary); }
+
+    .warp-sys-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .warp-sys-btn {
+      padding: 6px 8px; font-family: var(--es-font-ui); font-size: 10px; letter-spacing: 0.08em;
+      text-transform: uppercase; cursor: pointer; background: rgba(6, 14, 22, 0.65);
+      border: 1px solid rgba(176, 218, 236, 0.25); color: var(--es-text-secondary);
+      transition: border-color 140ms, color 140ms, background 140ms;
+    }
+    .warp-sys-btn:hover { border-color: var(--es-gold); color: var(--es-gold-bright); }
+    .warp-sys-btn.selected { border-color: var(--es-gold-bright); background: rgba(243, 201, 91, 0.16); color: var(--es-gold-bright); }
+    .warp-sys-btn.current { opacity: 0.48; cursor: default; border-style: dashed; }
+
+    /* Airborne Trading Port Overlay («ПОРТ «АЭРОС»») */
+    .ae-port-layout { display: grid; grid-template-columns: minmax(340px, 1.35fr) minmax(280px, 1fr); gap: 12px; align-items: start; }
+    .ae-port-meta { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; }
+    .port-goods-list, .port-upgrades-list { display: flex; flex-direction: column; gap: 6px; }
+    .port-row {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center;
+      padding: 7px 10px; background: rgba(6, 15, 24, 0.72); border: 1px solid var(--es-border-subtle);
+    }
+    .port-row-title { font-size: 12px; letter-spacing: 0.06em; color: var(--es-gold-bright); text-transform: uppercase; }
+    .port-row-sub { font-size: 10px; color: var(--es-text-muted); margin-top: 2px; line-height: 1.35; }
+    .port-row-prices { display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 10px; letter-spacing: 0.05em; color: var(--es-cyan); }
+    .port-row-actions { display: flex; align-items: center; gap: 6px; }
+    .port-btn {
+      padding: 6px 9px; font-family: var(--es-font-ui); font-size: 10px; letter-spacing: 0.06em;
+      text-transform: uppercase; cursor: pointer; background: rgba(10, 24, 36, 0.85);
+      border: 1px solid rgba(114, 214, 232, 0.45); color: var(--es-text-primary);
+      transition: background 120ms, border-color 120ms;
+    }
+    .port-btn:hover:not(:disabled) { background: rgba(243, 201, 91, 0.2); border-color: var(--es-gold-bright); color: var(--es-gold-bright); }
+    .port-btn.sell { border-color: rgba(243, 201, 91, 0.5); color: var(--es-gold-bright); }
+    .port-btn:disabled { opacity: 0.36; cursor: not-allowed; }
+    .port-ship-status { font-size: 11px; line-height: 1.55; color: var(--es-text-secondary); }
+
+    /* Hyperdrive Banner */
+    #warpBanner {
+      position: fixed; left: 50%; bottom: 14vh; transform: translateX(-50%); z-index: 45;
+      width: min(460px, 88vw); padding: 14px 20px; text-align: center;
+      background: rgba(6, 14, 22, 0.82); border: 1px solid var(--es-border-gold);
+      backdrop-filter: blur(8px); pointer-events: none;
+    }
+    #warpBanner[hidden] { display: none; }
+    #warpTitle { font-size: 14px; letter-spacing: var(--es-tracking-wide); color: var(--es-gold-bright); text-transform: uppercase; }
+    #warpSub { font-size: 11px; color: var(--es-cyan); margin-top: 4px; letter-spacing: 0.08em; }
+    #warpTrack { margin-top: 10px; height: 6px; background: rgba(8, 18, 26, 0.9); border: 1px solid var(--es-border); }
+    #warpFill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--es-cyan), var(--es-gold-bright)); }
+
+    #errorBox {
+      position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 99;
+      padding: 18px 24px; background: rgba(10, 14, 22, 0.95); border: 1px solid var(--es-danger);
+      color: #ffd6cc; font-size: 13px; white-space: pre-wrap; max-width: 90vw;
+    }
+    #errorBox:empty { display: none; }
+
+    @media (max-width: 860px) {
+      .ae-map-layout, .ae-archive-layout, .ae-stats-3col, .ae-port-layout { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body class="es-root">
+<main id="app" aria-label="Aetherion — Эхо Кондора">
+  <canvas id="view"></canvas>
+
+  <!-- 0. SEAMLESS CINEMATIC INTRO & REAL ASSET LOADING SCREEN -->
+  <div id="introOverlay" role="presentation" title="Нажмите, чтобы пропустить">
+    <div class="intro-spacer"></div>
+    <div class="intro-center">
+      <div class="intro-title">AETHERION</div>
+      <div class="intro-sub">ГЕЛИОЦЕНТРИЧЕСКАЯ ОДИССЕЯ</div>
+    </div>
+    <div class="intro-bottom">
+      <div class="intro-prog-track"><div id="introProgFill"></div></div>
+      <div id="introProgLabel">ИНИЦИАЛИЗАЦИЯ WEBGL 2 · 8%</div>
+      <div class="intro-unrd">UNRD</div>
+    </div>
+  </div>
+
+  <!-- 1. START SCREEN (with Free Flight Ship Class Selector!) -->
+  <es-overlay id="startOverlay" mode="menu" watermark="AETHERION">
+    <div class="ae-menu-layout">
+      <div class="ae-logo-wrap">
+        <div class="ae-logo-row">
+          <div class="ae-logo-title">AETHERION</div>
+          <div class="ae-logo-badge">VI</div>
+        </div>
+        <div class="ae-logo-sub">ЭХО «КОНДОРА» · ХАБ «ГАНГУТ» · 3D-ГАЛАКТИКА</div>
+      </div>
+
+      <div class="ae-menu-center">
+        <nav class="ae-menu-stack" aria-label="Главное меню">
+          <es-button id="btnContinue" variant="menu" block badge="ENTER" hidden>ПРОДОЛЖИТЬ КАМПАНИЮ</es-button>
+          <es-button id="btnStartStory" variant="menu" block disabled aria-disabled="true" badge="СКОРО">КАМПАНИЯ: ЭХО «КОНДОРА»</es-button>
+          <es-button id="btnFreeFlight" variant="menu" active block badge="11 ПЛАНЕТ">СВОБОДНЫЙ ПОЛЁТ</es-button>
+          <es-button id="btnStartSettings" variant="menu" block badge="АВТО">НАСТРОЙКИ</es-button>
+          <es-button id="btnStartControls" variant="menu" block>УПРАВЛЕНИЕ</es-button>
+        </nav>
+
+        <div class="ae-ship-picker" aria-label="Выбор корабля для свободного полёта">
+          <div class="ae-ship-picker-head">АНГАР · ВЫБОР КОРАБЛЯ</div>
+          <div class="ae-ship-grid">
+            <button type="button" class="ae-ship-card active" data-ship-id="aetherion">
+              <span class="ae-ship-name">ЭФИРИОН Mk.II</span>
+              <span class="ae-ship-role">РАЗВЕДЧИК</span>
+              <span class="ae-ship-stats">ЩИТ 135 · КОРП 125<br>УРОН 30 · 8 РАКЕТ</span>
+            </button>
+            <button type="button" class="ae-ship-card" data-ship-id="valkyrie">
+              <span class="ae-ship-name">ВАЛЬКИРИЯ X-7</span>
+              <span class="ae-ship-role">ПЕРЕХВАТЧИК</span>
+              <span class="ae-ship-stats">СКОР +18% · МАНЁВР +24%<br>УРОН 36 · 10 РАКЕТ</span>
+            </button>
+          </div>
+          <div id="shipPickerDesc" style="font-size:10px;line-height:1.4;color:var(--es-text-secondary)">Усиленные энергощиты, устойчивая броня и надёжный теплоотвод для долгих экспедиций.</div>
+        </div>
+      </div>
+
+      <div class="ae-menu-bottom">
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <span>V 6.0 · AETHERION · UNRD</span>
+          <es-badge id="startQualityBadge" tone="gold">КАЧЕСТВО: АВТО</es-badge>
+        </div>
+        <es-button id="btnStartSound" variant="ghost" badge="M">ЗВУК: ВЫКЛ</es-button>
+      </div>
+    </div>
+  </es-overlay>
+
+  <!-- 2. IN-FLIGHT EVERSPACE 2 STORY HUD -->
+  <div id="flightHud" hidden>
+    <div id="cockpitFrame">
+      <svg viewBox="0 0 1280 720" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 0 L240 0 L150 90 L70 360 L150 630 L260 720 L0 720 Z" fill="rgba(6,13,20,0.68)" stroke="rgba(168,212,230,0.28)" stroke-width="1.5"/>
+        <path d="M1280 0 L1040 0 L1130 90 L1210 360 L1130 630 L1020 720 L1280 720 Z" fill="rgba(6,13,20,0.68)" stroke="rgba(168,212,230,0.28)" stroke-width="1.5"/>
+        <path d="M260 720 L380 620 L900 620 L1020 720 Z" fill="rgba(6,13,20,0.74)" stroke="rgba(243,201,91,0.34)" stroke-width="1.5"/>
+      </svg>
+    </div>
+
+    <div id="markersLayer"></div>
+
+    <!-- Top-Left: Vitals + Active Story Act Objective -->
+    <div class="hud-tl">
+      <div class="hud-vitals">
+        <div class="hud-emblem" id="hudShieldIcon"><span>◆</span></div>
+        <div class="hud-bars">
+          <div class="hud-bar-track"><div id="barShield" class="hud-bar-fill shield" style="width:100%"></div></div>
+          <div class="hud-bar-track"><div id="barArmor" class="hud-bar-fill armor" style="width:100%"></div></div>
+          <div class="hud-bar-track"><div id="barHull" class="hud-bar-fill hull" style="width:100%"></div></div>
+        </div>
+      </div>
+      <div class="hud-mission" id="hudMissionBox">
+        <div class="hud-mission-title" id="hudMissionTitle">АКТ I · МЁРТВЫЙ ЭФИР</div>
+        <div id="waveMeter" class="wave-meter" hidden>
+          <span id="waveMeterLabel">ВОЛНЫ УГРОЗЫ: 0/3</span>
+          <span id="waveMeterPips" class="wave-pips"><i></i><i></i><i></i></span>
+          <span id="hudCredits" class="wave-credits">0 КР</span>
+        </div>
+        <div class="hud-mission-obj" id="hudMissionObj">Подлетите к дрейфующему крейсеру «КОНДОР»</div>
+      </div>
+    </div>
+
+    <!-- Center-Top: Zone / Boss HP / Re-entry Temp / AGCAS / Alerts -->
+    <div id="hudBanner">
+      <div class="hud-zone-pill" id="hudZonePill"><b>СИСТЕМА ЦЕТО</b> · ОТКРЫТЫЙ КОСМОС</div>
+      <div id="bossBarBox" hidden>
+        <div class="boss-bar-head"><span id="bossBarName">НОСИТЕЛЬ «ОМЕГА»</span><span id="bossBarPct">100%</span></div>
+        <div id="bossShieldTrack" class="boss-shield-track" hidden><div id="bossShieldFill"></div></div>
+        <div class="boss-bar-track"><div id="bossBarFill"></div></div>
+        <div id="bossZonesStrip" class="boss-zones-strip"></div>
+      </div>
+      <div id="reentryBox" hidden>
+        <div class="reentry-row"><span>НАГРЕВ ОБШИВКИ</span><span id="reentryTemp">420°C</span></div>
+        <div class="reentry-track"><div id="reentryFill"></div></div>
+      </div>
+      <div id="agcasBadge" hidden>AGCAS · АВТОПОДЪЁМ НАД РЕЛЬЕФОМ</div>
+      <div id="cruiseEventBanner" hidden>
+        <div class="ce-title" id="ceTitle">СИГНАЛ БЕДСТВИЯ</div>
+        <div class="ce-sub"><es-keycap>C</es-keycap><span id="ceSub">ВЫЙТИ В ТОЧКУ СОБЫТИЯ (8С)</span></div>
+        <div class="ce-bar"><div id="ceFill"></div></div>
+      </div>
+      <div id="hudAlert" hidden></div>
+      <div id="hudToast"></div>
+    </div>
+
+    <!-- Top-Right: Condor Archive Pill + Optional Telemetry -->
+    <div class="hud-tr">
+      <button id="hudArchiveBtn" class="hud-archive-btn" type="button" title="Архив «Кондора» (J / TAB)">
+        <span id="hudArchiveIcon"></span>
+        <span>АРХИВ</span>
+        <span id="hudArchiveCount" style="color:var(--es-gold)">0/5</span>
+        <es-keycap>J</es-keycap>
+      </button>
+      <div id="hudTelemetry" hidden>
+        <span id="hudRes">—</span><span>·</span><span id="hudQ" style="color:var(--es-gold)">АВТО</span><span>·</span><span id="hudFps" style="color:var(--es-green)">60 FPS</span>
+      </div>
+    </div>
+
+    <!-- Live In-Flight VHF Radio Comms + Interactive Branching Replies [1][2] -->
+    <div id="radioFeed" aria-live="polite">
+      <div class="radio-top">
+        <div class="avatar-box">
+          <img id="radioAvatarImg" alt="" hidden>
+          <div class="avatar-ph" id="radioAvatarPh"><b>◈</b><span>АРИАДНА</span></div>
+        </div>
+        <div class="radio-body">
+          <div id="radioTag">АРИАДНА</div>
+          <div id="radioText"></div>
+        </div>
+      </div>
+      <div id="radioChoices" hidden></div>
+    </div>
+
+    <!-- EVERSPACE 2 Virtual Cursor, Vector Tether & Predictive Lead Pip -->
+    <svg id="steerOverlay" aria-hidden="true">
+      <line id="leadLine" x1="0" y1="0" x2="0" y2="0" stroke="rgba(240,101,67,0.52)" stroke-width="1" stroke-dasharray="3 3" opacity="0"/>
+      <g id="leadPip" opacity="0">
+        <circle cx="0" cy="0" r="8" fill="none" stroke="#f06543" stroke-width="1.4"/>
+        <circle cx="0" cy="0" r="1.8" fill="#ffe28a"/>
+      </g>
+      <line id="steerLine" x1="0" y1="0" x2="0" y2="0" stroke="rgba(220,242,255,0.28)" stroke-width="1" stroke-dasharray="2 3" opacity="0"/>
+      <g id="steerDot" opacity="0">
+        <circle cx="0" cy="0" r="5" fill="none" stroke="rgba(243,201,91,0.85)" stroke-width="1.2"/>
+        <circle cx="0" cy="0" r="1.4" fill="#edf5f8"/>
+      </g>
+    </svg>
+
+    <!-- Center Reticle + 2-Second Gaze Lock Ring -->
+    <svg id="reticle" viewBox="0 0 110 110" aria-hidden="true">
+      <circle cx="55" cy="55" r="15" fill="none" stroke="rgba(220,242,255,0.40)" stroke-width="1"/>
+      <circle cx="55" cy="55" r="2.1" fill="#f3c95b"/>
+      <line x1="55" y1="31" x2="55" y2="38" stroke="rgba(220,242,255,0.62)" stroke-width="1.2"/>
+      <line x1="55" y1="72" x2="55" y2="79" stroke="rgba(220,242,255,0.62)" stroke-width="1.2"/>
+      <line x1="31" y1="55" x2="38" y2="55" stroke="rgba(220,242,255,0.62)" stroke-width="1.2"/>
+      <line x1="72" y1="55" x2="79" y2="55" stroke="rgba(220,242,255,0.62)" stroke-width="1.2"/>
+      <circle id="lockRing" cx="55" cy="55" r="24" fill="none" stroke="#f3c95b" stroke-width="2"
+              stroke-dasharray="151" stroke-dashoffset="151" transform="rotate(-90 55 55)" opacity="0"/>
+      <path d="M 27 31 A 36 36 0 0 0 27 79" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
+      <path id="arcHeat" d="M 27 31 A 36 36 0 0 0 27 79" fill="none" stroke="#f06543" stroke-width="2" stroke-dasharray="60" stroke-dashoffset="60"/>
+      <path d="M 83 31 A 36 36 0 0 1 83 79" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="2"/>
+      <path id="arcBoost" d="M 83 31 A 36 36 0 0 1 83 79" fill="none" stroke="#72d6e8" stroke-width="2" stroke-dasharray="60" stroke-dashoffset="0"/>
+    </svg>
+    <div id="throttleWrap" aria-hidden="true">
+      <div class="throttle-track">
+        <div id="throttleFill"></div>
+      </div>
+      <div id="throttleVal">35%</div>
+    </div>
+
+    <!-- Auto-Locked Enemy Central HUD (Frameless directly above reticle!) -->
+    <div id="targetHud" hidden>
+      <div class="th-head">
+        <span id="targetHudIcon"></span>
+        <span id="targetHudName">ПРОТИВНИК</span>
+        <span class="th-dist" id="targetHudDist">0 М</span>
+      </div>
+      <div class="th-sub" id="targetHudSub">ВРАЖЕСКИЙ КОНТАКТ</div>
+      <div class="th-bars">
+        <div class="th-track" id="targetShieldTrack" hidden><div id="targetShieldFill"></div></div>
+        <div class="th-track"><div id="targetHpFill"></div></div>
+      </div>
+      <div class="th-nums">
+        <span id="targetHpText">HP 100/100</span>
+        <span id="targetCycleHint" hidden style="color:var(--es-gold)">[T] СМЕНИТЬ</span>
+      </div>
+    </div>
+
+    <!-- Off-Screen Directional Edge Pointer for Locked Enemy -->
+    <div id="lockedEdgeIndicator" hidden>
+      <div id="lockedEdgeArrow"></div>
+      <div id="lockedEdgeLabel">ЦЕЛЬ · 500 М</div>
+    </div>
+
+    <div id="cruisePrompt" hidden><es-keycap>C</es-keycap><span id="cruisePromptText">КРУИЗ → ВЕРДАНТ</span></div>
+
+    <!-- Bottom Frameless Corner System Indicators (Pixelarticons!) -->
+    <div class="hud-bottom">
+      <div class="hud-slots">
+        <div class="hud-slot active" id="slotGuns">
+          <div class="hud-slot-icon" id="slotGunsIcon">◈</div>
+          <div class="hud-slot-name">ПУШКИ</div>
+          <div class="hud-slot-val" id="slotGunsVal">ЛКМ</div>
+        </div>
+        <div class="hud-slot" id="slotCruise">
+          <div class="hud-slot-icon" id="slotCruiseIcon">»</div>
+          <div class="hud-slot-name">КРУИЗ</div>
+          <div class="hud-slot-val" id="slotCruiseVal">[C]</div>
+        </div>
+      </div>
+
+      <div class="hud-center-readout">
+        <span id="hudSpeed">000 М/С</span>
+        <span style="opacity:0.4">·</span>
+        <span id="hudAlt" style="color:var(--es-cyan)">КОСМОС</span>
+        <span style="opacity:0.4">·</span>
+        <span id="hudCamName" style="color:var(--es-gold)">СЗАДИ</span>
+      </div>
+
+      <div class="hud-slots">
+        <div class="hud-slot active" id="slotScan">
+          <div class="hud-slot-icon" id="slotScanIcon">◎</div>
+          <div class="hud-slot-name">СКАНЕР</div>
+          <div class="hud-slot-val" id="slotScanVal">[V]</div>
+        </div>
+        <div class="hud-slot active" id="slotMissiles">
+          <div class="hud-slot-icon" id="slotMissilesIcon">▲</div>
+          <div class="hud-slot-name">РАКЕТЫ</div>
+          <div class="hud-slot-val" id="slotMissilesVal">8/8</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hyperdrive Banner -->
+  <div id="warpBanner" hidden>
+    <div id="warpTitle">ГРАВИТАЦИОННЫЙ ПРЫЖОК</div>
+    <div id="warpSub">ЦЕЛЬ → СИСТЕМА КРИОН · 0%</div>
+    <div id="warpTrack"><div id="warpFill"></div></div>
+  </div>
+
+  <!-- 2B. SEAMLESS 4-LEVEL GTA-V STYLE 3D MAP ([M] / [TAB]) -->
+  <div id="map3dOverlay" hidden aria-label="Трёхмерная карта сектора и галактики">
+    <svg id="map3dSvg"></svg>
+    <div id="map3dMarkers"></div>
+
+    <div class="map3d-top">
+      <div class="map3d-title-box">
+        <div class="map3d-title" id="map3dTitle">3D-КАРТА · СИСТЕМА ЭТЕРИС</div>
+        <div class="map3d-pause-badge" id="map3dSubtitle">ТАКТИЧЕСКАЯ ПАУЗА · СИМУЛЯЦИЯ НА УДЕРЖАНИИ</div>
+        <div class="map3d-sys-tabs" id="map3dSysTabs" aria-label="Переключение просмотра звёздных систем">
+          <button type="button" class="map3d-sys-tab" data-preview-sys="aetheris">ЭТЕРИС</button>
+          <button type="button" class="map3d-sys-tab" data-preview-sys="ceto">ЦЕТО</button>
+          <button type="button" class="map3d-sys-tab" data-preview-sys="kryon">КРИОН</button>
+          <button type="button" class="map3d-sys-tab" data-preview-sys="theia">ТЕЙЯ</button>
+        </div>
+      </div>
+      <div class="map3d-top-actions">
+        <button type="button" class="map3d-chip-btn" id="map3dBtnShip"><es-keycap>SPACE</es-keycap><span>МОЙ КОРАБЛЬ</span></button>
+        <button type="button" class="map3d-chip-btn" id="map3dBtnArchive"><es-keycap>J</es-keycap><span>АРХИВ</span></button>
+        <button type="button" class="map3d-chip-btn" id="map3dBtnSettings"><es-keycap>P</es-keycap><span>НАСТРОЙКИ</span></button>
+        <button type="button" class="map3d-chip-btn" id="map3dBtnClose"><es-keycap>ESC</es-keycap><span>В ПОЛЁТ</span></button>
+      </div>
+    </div>
+
+    <aside class="map3d-card" id="map3dCard" hidden>
+      <div class="map3d-card-head">
+        <div>
+          <div id="map3dCardTitle">НИМБУС</div>
+          <div id="map3dCardType">ОБЛАЧНЫЙ МИР</div>
+        </div>
+        <button type="button" id="map3dCardClose" aria-label="Закрыть карточку">✕</button>
+      </div>
+      <div id="map3dCardDist">ДИСТАНЦИЯ: 24.0 СВ.Л.</div>
+      <div id="map3dCardDesc"></div>
+      <div class="map3d-card-actions">
+        <button type="button" class="map3d-act-btn" id="map3dActCourse">ПРОЛОЖИТЬ КУРС</button>
+        <button type="button" class="map3d-act-btn" id="map3dActInspect">ОСМОТР ВБЛИЗИ</button>
+        <button type="button" class="map3d-act-btn primary" id="map3dActCruise">КРУИЗ К ЦЕЛИ</button>
+        <button type="button" class="map3d-act-btn primary" id="map3dActJump" hidden>ГРАВИ-ПРЫЖОК</button>
+      </div>
+      <div id="map3dCardHint"></div>
+    </aside>
+
+    <div class="map3d-bottom">
+      <div class="map3d-scale-bar">
+        <button type="button" class="map3d-lvl-btn" data-map-level="0">ПОВЕРХНОСТЬ</button>
+        <button type="button" class="map3d-lvl-btn" data-map-level="1">ОРБИТА</button>
+        <button type="button" class="map3d-lvl-btn active" data-map-level="2">СИСТЕМА</button>
+        <button type="button" class="map3d-lvl-btn" data-map-level="3">ГАЛАКТИКА</button>
+        <span id="map3dDist">160.0 СВ.Л.</span>
+      </div>
+      <div class="map3d-hints">КОЛЕСО — МАСШТАБ · ПКМ/ЛКМ — ВРАЩЕНИЕ · СКМ/WASD — СДВИГ · ДАБЛКЛИК — ОСМОТР</div>
+    </div>
+  </div>
+
+  <!-- 2C. INTERACTIVE 3D STATION HANGAR DOCK (sci_fi_hangar.glb!) -->
+  <div id="hangarOverlay" hidden aria-label="Трёхмерный док станции">
+    <div id="hangarCineBanner" hidden>ЗАХОД НА ПОСАДКУ · ХАБ «ГАНГУТ»</div>
+    <div id="hangarOrbitHint">ЛКМ / ПКМ — ОБЗОР КОРАБЛЯ 360° · КОЛЕСО — ЗУМ · [ESC] ВЫЛЕТ</div>
+    <aside class="hangar-panel" id="hangarPanel">
+      <div class="h-head">
+        <div id="hangarStationName">ХАБ «ГАНГУТ»</div>
+        <div id="hangarSystemSub">СИСТЕМА ЭТЕРИС · ОРБИТАЛЬНЫЙ ДОК</div>
+        <div class="h-meta">
+          <span id="hangarCredits" style="color:var(--es-gold-bright)">0 КР</span>
+          <span id="hangarCargo" style="color:var(--es-cyan)">ТРЮМ 0/24 Т</span>
+        </div>
+      </div>
+      <div class="h-tabs">
+        <button type="button" class="h-tab-btn active" data-hangar-tab="ship">КОРАБЛЬ</button>
+        <button type="button" class="h-tab-btn" data-hangar-tab="upgrades">МОДУЛИ</button>
+        <button type="button" class="h-tab-btn" data-hangar-tab="trade">ТОРГОВЛЯ</button>
+      </div>
+      <div id="hangarTabBody"></div>
+      <button type="button" class="h-launch-btn" id="hangarBtnLaunch">ВЫЛЕТ В КОСМОС [ESC]</button>
+    </aside>
+  </div>
+  <div id="hangarFade" hidden></div>
+
+  <!-- 3. TACTICAL TERMINAL (Condor Archive / Settings — legacy 2D map replaced by 3D Map [M]!) -->
+  <es-overlay id="tacticalOverlay" mode="modal" watermark="ТАКТИЧЕСКАЯ СЕТЬ" orbital>
+    <div class="ae-modal-wrap" data-tabs-scope>
+      <header class="ae-modal-head">
+        <h2 class="ae-modal-title" id="tacHeaderTitle">СИСТЕМА ЭТЕРИС</h2>
+        <div class="ae-modal-sub" id="tacHeaderSub">БОРТОВОЙ ТЕРМИНАЛ AETHERION</div>
+        <es-tabs id="tacTabs" value="settings" keys>
+          <es-tab name="archive" label="АРХИВ «КОНДОРА»"></es-tab>
+          <es-tab name="settings" label="НАСТРОЙКИ"></es-tab>
+        </es-tabs>
+      </header>
+
+      <!-- LEGACY 2D MAP HIDDEN (replaced by live 3D Map on [M] / [TAB]) -->
+      <section data-tab-panel="map" hidden class="ae-map-layout">
+        <svg id="systemMapSvg" viewBox="0 0 640 400"></svg>
+        <div id="mapTargetInfo"></div>
+        <div id="warpSystemBtns"></div>
+        <div id="warpTargetDesc"></div>
+        <es-button id="btnHyperjump" hidden>ГРАВИ-ПРЫЖОК</es-button>
+      </section>
+
+      <!-- TAB 2: CONDOR EXPEDITION ARCHIVE & CREW ALIGNMENT -->
+      <section data-tab-panel="archive" hidden class="ae-archive-layout">
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <es-panel title="ОТНОШЕНИЯ И РЕЗОНАНС" subtitle="ВЛИЯНИЕ ВАШИХ РЕШЕНИЙ" accent="gold" diamond>
+            <div id="crewTrustCards" style="display:flex;flex-direction:column;gap:10px"></div>
+          </es-panel>
+          <es-panel title="ТЕКУЩАЯ ЗАДАЧА" subtitle="ХРОНИКА ЭКСПЕДИЦИИ">
+            <div id="archiveStageSummary" style="font-size:12px;color:var(--es-text-secondary);line-height:1.5"></div>
+          </es-panel>
+        </div>
+        <es-panel title="ЧЁРНЫЕ ЯЩИКИ И ЗАПИСИ «КОНДОРА»" subtitle="НАЙДЕННЫЕ ФРАГМЕНТЫ ПАМЯТИ" accent="gold">
+          <div id="archiveLogsList" style="display:flex;flex-direction:column;gap:10px"></div>
+        </es-panel>
+      </section>
+
+      <!-- TAB 3: SETTINGS -->
+      <section data-tab-panel="settings" style="display:flex;flex-direction:column;gap:14px">
+        <es-panel title="ГРАФИКА И ЗВУК" subtitle="WEBGL 2 · ПИКСЕЛЬНЫЙ РЕНДЕР ДО 720P + ГЛАДКИЙ КРУИЗ" accent="gold" diamond>
+          <es-select id="optQuality" value="auto" label="КАЧЕСТВО" hint="Внутреннее разрешение 3D-рендера от ретро 194p до чёткого 720p HD (АВТО адаптируется к FPS)">
+            <es-option value="auto" label="АВТО" sub="ДИНАМ."></es-option>
+            <es-option value="3" label="МИН." sub="194P"></es-option>
+            <es-option value="2" label="НИЗКОЕ" sub="246P"></es-option>
+            <es-option value="1" label="СРЕДНЕЕ" sub="294P"></es-option>
+            <es-option value="0" label="ВЫСОКОЕ" sub="346P"></es-option>
+            <es-option value="hd450" label="ПОВЫШ." sub="450P"></es-option>
+            <es-option value="hd560" label="СВЕРХ" sub="560P"></es-option>
+            <es-option value="hd720" label="УЛЬТРА" sub="720P"></es-option>
+          </es-select>
+          <es-select id="optRenderMode" value="bayer4" label="РЕЖИМ ДИЗЕРИНГА" hint="Алгоритм стилизации кадра: родной Bayer 4×4, мелкий 8×8 или палитровые Yliluoma / Knoll (60 FPS LUT)">
+            <es-option value="bayer4" label="BAYER 4×4" sub="РОДНОЙ"></es-option>
+            <es-option value="bayer8" label="BAYER 8×8" sub="МЕЛКИЙ"></es-option>
+            <es-option value="yliluoma" label="YLILUOMA" sub="8×8 LUT"></es-option>
+            <es-option value="knoll" label="KNOLL" sub="4×4 LUT"></es-option>
+          </es-select>
+          <es-select id="optPalette" value="aetherion32" label="ПАЛИТРА" hint="Цветовая палитра для режимов Yliluoma и Knoll (мгновенное переключение без фризов)" hidden>
+            <es-option value="aetherion32" label="AETHERION 32" sub="SCI-FI · 32"></es-option>
+            <es-option value="dos24" label="DOS SPACE 24" sub="РЕТРО · 24"></es-option>
+            <es-option value="pico16" label="PICO 16" sub="ПИКСЕЛЬ · 16"></es-option>
+            <es-option value="amber8" label="AMBER CRT 8" sub="ЯНТАРЬ · 8"></es-option>
+          </es-select>
+          <es-toggle id="optTelemetry" label="ТЕЛЕМЕТРИЯ В HUD" hint="Показывать текущее разрешение, Q и FPS в правом верхнем углу"></es-toggle>
+          <es-toggle id="optSound" label="ЗВУК В ИГРЕ" hint="Синтезатор двигателей, атмосферы, сканера, ракет и диалогов (клавиша M)"></es-toggle>
+          <es-slider id="optVolume" min="0" max="100" step="5" value="85" unit="%" label="ОБЩАЯ ГРОМКОСТЬ" hint="Уровень мастер-канала звука"></es-slider>
+          <es-select id="optCamera" value="0" label="КАМЕРА ПО УМОЛЧАНИЮ" hint="Вид при старте полёта (в полёте — SPACE)">
+            <es-option value="0" label="СЗАДИ" sub="ВИД 1"></es-option>
+            <es-option value="1" label="КАБИНА" sub="ВИД 2"></es-option>
+            <es-option value="2" label="СВОБОДНЫЙ" sub="ВИД 3"></es-option>
+          </es-select>
+        </es-panel>
+
+        <es-panel title="ЖИВАЯ ТЕЛЕМЕТРИЯ И УПРАВЛЕНИЕ" subtitle="СТАТУС РЕНДЕРА">
+          <div class="ae-stats-3col">
+            <es-stat-card id="statRes" label="РАЗРЕШЕНИЕ 3D" value="—" accent="gold" segments="4" filled="4"></es-stat-card>
+            <es-stat-card id="statMode" label="РЕЖИМ КАЧЕСТВА" value="АВТО · Q=0" accent="cyan" segments="4" filled="4"></es-stat-card>
+            <es-stat-card id="statFps" label="ЧАСТОТА КАДРОВ" value="60 FPS" accent="green" segments="6" filled="6"></es-stat-card>
+          </div>
+          <div class="ae-keys-grid">
+            <div class="ae-key-row"><span>КУРС / ПОВОРОТ КОРАБЛЯ</span><es-keycap variant="outline">МЫШЬ</es-keycap></div>
+            <div class="ae-key-row"><span>ТЯГА / СТОП 0% / СТРЕЙФ</span><es-keycap>W A S D</es-keycap></div>
+            <div class="ae-key-row"><span>КРЕН / БОЧКА / ЦЕЛЬ</span><span><es-keycap>Q</es-keycap> <es-keycap>E</es-keycap> <es-keycap>R</es-keycap> <es-keycap>T</es-keycap></span></div>
+            <div class="ae-key-row"><span>ФОРСАЖ / АВТОКРУИЗ (2С)</span><span><es-keycap>SHIFT</es-keycap> <es-keycap>C</es-keycap></span></div>
+            <div class="ae-key-row"><span>ПУШКИ / РАКЕТЫ / СКАНЕР</span><span><es-keycap variant="outline">ЛКМ</es-keycap> <es-keycap variant="outline">ПКМ</es-keycap> <es-keycap>V</es-keycap></span></div>
+            <div class="ae-key-row"><span>3D-КАРТА / АРХИВ / НАСТРОЙКИ</span><span><es-keycap>M</es-keycap> <es-keycap>J</es-keycap> <es-keycap>P</es-keycap></span></div>
+            <div class="ae-key-row"><span>ВХОД В АТМОСФЕРУ / ОТВЕТЫ</span><span><es-keycap>F</es-keycap> <es-keycap>1–3</es-keycap></span></div>
+          </div>
+        </es-panel>
+      </section>
+    </div>
+
+    <es-footer>
+      <div class="es-footer-group">
+        <button class="es-footer-action" type="button" id="tacCloseBtn">
+          <es-keycap>ESC</es-keycap><span id="tacCloseLabel">ВЕРНУТЬСЯ В ПОЛЁТ</span>
+        </button>
+        <span class="es-footer-action" style="cursor:default">
+          <es-keycap>Q</es-keycap><es-keycap>E</es-keycap><span>ВКЛАДКИ</span>
+        </span>
+      </div>
+      <div class="es-footer-group">
+        <button class="es-footer-action" type="button" id="tacResetSettingsBtn">
+          <es-keycap>R</es-keycap><span>СБРОС НАСТРОЕК</span>
+        </button>
+        <button class="es-footer-action" type="button" id="tacMainMenuBtn">
+          <es-keycap variant="outline">МЕНЮ</es-keycap><span>ГЛАВНОЕ МЕНЮ</span>
+        </button>
+      </div>
+    </es-footer>
+  </es-overlay>
+
+  <!-- 3B. AIRBORNE TRADING PORT OVERLAY («ПОРТ «АЭРОС»») -->
+  <es-overlay id="portOverlay" mode="modal" watermark="ПОРТ «АЭРОС»" orbital>
+    <div class="ae-modal-wrap">
+      <header class="ae-modal-head">
+        <h2 class="ae-modal-title">ВОЗДУШНЫЙ ПОРТ «АЭРОС»</h2>
+        <div class="ae-modal-sub">ОБЛАЧНАЯ ПЛАНЕТА НИМБУС · ТОРГОВЫЙ ДОК И РЕМОНТ</div>
+        <div class="ae-port-meta">
+          <es-badge id="portCreditsBadge" tone="gold">БАЛАНС: 0 КР</es-badge>
+          <es-badge id="portCargoBadge" tone="cyan">ТРЮМ: 0/24 Т</es-badge>
+        </div>
+      </header>
+
+      <div class="ae-port-layout">
+        <es-panel title="ТОВАРНАЯ БИРЖА И ТРЮМ" subtitle="ДИНАМИЧЕСКИЕ КОТИРОВКИ СЕКТОРА" accent="gold" diamond>
+          <div id="portGoodsList" class="port-goods-list"></div>
+        </es-panel>
+
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <es-panel title="ОБСЛУЖИВАНИЕ ИСТРЕБИТЕЛЯ" subtitle="ДОКОВЫЙ РЕМОНТ И БОЕЗАПАС" accent="gold">
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <div id="portShipStatus" class="port-ship-status"></div>
+              <es-button id="btnPortRepair" variant="primary" block>ПОЧИНИТЬ И ПОПОЛНИТЬ РАКЕТЫ</es-button>
+            </div>
+          </es-panel>
+          <es-panel title="МОДЕРНИЗАЦИЯ СИСТЕМ" subtitle="УЛУЧШЕНИЕ УЗЛОВ КОРАБЛЯ">
+            <div id="portUpgradesList" class="port-upgrades-list"></div>
+          </es-panel>
+        </div>
+      </div>
+    </div>
+
+    <es-footer>
+      <div class="es-footer-group">
+        <button class="es-footer-action" type="button" id="portCloseBtn">
+          <es-keycap>ESC</es-keycap><span>ОТСТЫКОВАТЬСЯ И ВЕРНУТЬСЯ В ПОЛЁТ</span>
+        </button>
+      </div>
+    </es-footer>
+  </es-overlay>
+
+  <!-- 4. DESTROYED / RESTART CHECKPOINT OVERLAY -->
+  <es-overlay id="deathOverlay" mode="modal" watermark="ПОТЕРЯ СВЯЗИ" orbital>
+    <div style="flex:1;display:grid;place-items:center;padding:24px">
+      <es-panel title="СИГНАЛ ИСТРЕБИТЕЛЯ ПОТЕРЯН" subtitle="ЭВАКУАЦИЯ К СТАНЦИИ СЕКТОРА" accent="gold" diamond style="width:min(460px,92vw)">
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div style="font-size:12px;color:var(--es-text-secondary);line-height:1.5">
+            Корпус разрушен. Ариадна сохранила все найденные записи «Кондора» и текущий этап расследования — можно вернуться к заданию со станции.
+          </div>
+          <es-button id="btnRespawn" variant="primary" active block badge="ENTER">ВЕРНУТЬСЯ НА ОРБИТУ</es-button>
+        </div>
+      </es-panel>
+    </div>
+  </es-overlay>
+
+  <!-- 5. CINEMATIC EXTERNAL-IMAGE CUTSCENE PLAYER -->
+  <div id="cutsceneOverlay" hidden>
+    <div class="cs-header">
+      <span id="csTitle">ПРОЛОГ</span>
+      <span id="csProgress">1 / 4</span>
+    </div>
+    <div class="cs-frame" id="csFrameBtn" title="Нажмите, чтобы продолжить">
+      <img id="csImg" alt="" hidden>
+      <div class="cs-placeholder" id="csPlaceholder">
+        <div class="cs-ph-tag">КАДР КАТ-СЦЕНЫ · ОЖИДАНИЕ ИЛЛЮСТРАЦИИ</div>
+        <div class="cs-ph-title" id="csPhTitle">СЦЕНА 01</div>
+        <div class="cs-ph-file" id="csPhFile">assets/cutscenes/scene_01_carrier.jpg</div>
+      </div>
+    </div>
+    <div class="cs-dialogue">
+      <div class="avatar-box">
+        <img id="csAvatarImg" alt="" hidden>
+        <div class="avatar-ph" id="csAvatarPh"><b>◈</b><span>АРИАДНА</span></div>
+      </div>
+      <div class="cs-text-col">
+        <div id="csSpeaker">АРИАДНА</div>
+        <div id="csText"></div>
+      </div>
+    </div>
+    <div id="csChoices" hidden></div>
+    <div class="cs-controls">
+      <button type="button" class="cs-btn-link" id="csNextBtn"><es-keycap>SPACE</es-keycap> / КЛИК — ДАЛЕЕ</button>
+      <button type="button" class="cs-btn-link" id="csSkipBtn"><es-keycap>ESC</es-keycap> ПРОПУСТИТЬ</button>
+    </div>
+  </div>
+
+  <div id="errorBox" role="alert"></div>
+</main>
+
+<script src="ui/components.js"></script>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

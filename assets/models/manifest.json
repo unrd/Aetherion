@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "models": {
+    "player_ship": {
+      "file": "player_ship.json",
+      "tris": 4158,
+      "parts": 8,
+      "bytes": 655593
+    },
+    "pirate_raider": {
+      "file": "pirate_raider.json",
+      "tris": 1554,
+      "parts": 5,
+      "bytes": 208911
+    },
+    "pirate_interceptor": {
+      "file": "pirate_interceptor.json",
+      "tris": 1578,
+      "parts": 5,
+      "bytes": 204119
+    },
+    "pirate_gunship": {
+      "file": "pirate_gunship.json",
+      "tris": 1992,
+      "parts": 6,
+      "bytes": 232845
+    },
+    "npc_freighter": {
+      "file": "npc_freighter.json",
+      "tris": 2760,
+      "parts": 0,
+      "bytes": 176609
+    },
+    "npc_corvette": {
+      "file": "npc_corvette.json",
+      "tris": 1860,
+      "parts": 0,
+      "bytes": 106164
+    },
+    "npc_scout": {
+      "file": "npc_scout.json",
+      "tris": 1228,
+      "parts": 0,
+      "bytes": 64440
+    },
+    "station_orbital": {
+      "file": "station_orbital.json",
+      "tris": 5420,
+      "parts": 0,
+      "bytes": 438367
+    },
+    "air_port": {
+      "file": "air_port.json",
+      "tris": 5332,
+      "parts": 0,
+      "bytes": 381512
+    },
+    "boss_bastion": {
+      "file": "boss_bastion.json",
+      "tris": 6840,
+      "parts": 8,
+      "bytes": 913462
+    },
+    "boss_omega": {
+      "file": "boss_omega.json",
+      "tris": 6272,
+      "parts": 8,
+      "bytes": 732668
+    },
+    "boss_leviathan": {
+      "file": "boss_leviathan.json",
+      "tris": 6888,
+      "parts": 8,
+      "bytes": 817618
+    },
+    "asteroid_a": {
+      "file": "asteroid_a.json",
+      "tris": 512,
+      "parts": 0,
+      "bytes": 45688
+    },
+    "asteroid_b": {
+      "file": "asteroid_b.json",
+      "tris": 512,
+      "parts": 0,
+      "bytes": 43048
+    },
+    "asteroid_c": {
+      "file": "asteroid_c.json",
+      "tris": 512,
+      "parts": 0,
+      "bytes": 43928
+    },
+    "missile": {
+      "file": "missile.json",
+      "tris": 318,
+      "parts": 0,
+      "bytes": 18669
+    },
+    "aero_buoy": {
+      "file": "aero_buoy.json",
+      "tris": 504,
+      "parts": 0,
+      "bytes": 47911
+    },
+    "black_box": {
+      "file": "black_box.json",
+      "tris": 432,
+      "parts": 0,
+      "bytes": 29031
+    }
+  }
+}

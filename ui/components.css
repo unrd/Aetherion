@@ -1,0 +1,921 @@
+/* ==========================================================================
+   EVERSPACE-Inspired UI Kit — Component Styles
+   Light DOM styles for Custom Elements (<es-*>) + helper layouts.
+   Requires ui/tokens.css loaded first.
+   ========================================================================== */
+
+.es-root,
+es-overlay,
+es-panel,
+es-button,
+es-tabs,
+es-select,
+es-toggle,
+es-slider,
+es-stat-card,
+es-footer,
+es-keycap,
+es-badge,
+es-hud-strip {
+  font-family: var(--es-font-ui);
+  color: var(--es-text-primary);
+  box-sizing: border-box;
+}
+
+es-overlay *,
+es-panel *,
+es-button *,
+es-tabs *,
+es-select *,
+es-toggle *,
+es-slider *,
+es-stat-card *,
+es-footer *,
+es-hud-strip * {
+  box-sizing: border-box;
+}
+
+/* --------------------------------------------------------------------------
+   <es-overlay> — Full-viewport menu / modal container with orbital backdrop
+   -------------------------------------------------------------------------- */
+es-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--es-z-overlay);
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity var(--es-med) var(--es-ease), visibility 0s linear var(--es-med);
+  overflow: hidden;
+}
+
+es-overlay[open] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity var(--es-med) var(--es-ease), visibility 0s linear 0s;
+}
+
+es-overlay[mode="menu"] {
+  z-index: var(--es-z-menu);
+  background: var(--es-bg-scrim-left);
+}
+
+es-overlay[mode="modal"] {
+  z-index: var(--es-z-modal);
+  background: var(--es-bg-overlay);
+  backdrop-filter: blur(var(--es-blur-soft));
+  -webkit-backdrop-filter: blur(var(--es-blur-soft));
+}
+
+es-overlay[mode="pause"] {
+  z-index: var(--es-z-overlay);
+  background: linear-gradient(
+    90deg,
+    rgba(5, 12, 20, 0.86) 0%,
+    rgba(6, 15, 24, 0.62) 44%,
+    rgba(6, 15, 24, 0.36) 100%
+  );
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+
+.es-overlay-orbit {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.es-overlay-orbit svg {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(122vmax, 1520px);
+  height: min(122vmax, 1520px);
+  transform: translate(-50%, -50%);
+  opacity: 0.16;
+}
+
+.es-root [hidden],
+es-overlay [hidden],
+[data-tab-panel][hidden] {
+  display: none !important;
+}
+
+.es-overlay-watermark {
+  position: absolute;
+  left: clamp(16px, 2.4vw, 40px);
+  bottom: clamp(44px, 5.5vh, 72px);
+  max-width: calc(100vw - 40px);
+  overflow: hidden;
+  font-family: var(--es-font-display);
+  font-size: clamp(40px, 7.6vw, 118px);
+  line-height: 0.88;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(210, 232, 244, 0.055);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+}
+
+.es-overlay-body {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+/* --------------------------------------------------------------------------
+   <es-button> — EVERSPACE rectangular glass button with gold focus edge
+   -------------------------------------------------------------------------- */
+es-button {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+es-button[block] {
+  display: block;
+  width: 100%;
+}
+
+.es-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--es-space-3);
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 18px;
+  font-family: var(--es-font-ui);
+  font-size: 15px;
+  letter-spacing: var(--es-tracking-wide);
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--es-text-secondary);
+  background: var(--es-surface-0);
+  border: 1px solid var(--es-border-subtle);
+  border-radius: var(--es-radius);
+  backdrop-filter: blur(var(--es-blur));
+  -webkit-backdrop-filter: blur(var(--es-blur));
+  cursor: pointer;
+  pointer-events: auto;
+  outline: none;
+  transition:
+    color var(--es-fast) var(--es-ease),
+    border-color var(--es-fast) var(--es-ease),
+    background var(--es-fast) var(--es-ease),
+    box-shadow var(--es-fast) var(--es-ease),
+    transform var(--es-fast) var(--es-ease);
+}
+
+.es-btn::before {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border: 1px solid transparent;
+  pointer-events: none;
+  transition: border-color var(--es-fast) var(--es-ease);
+}
+
+.es-btn::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 22%;
+  bottom: 22%;
+  width: 2px;
+  background: transparent;
+  transition: background var(--es-fast) var(--es-ease), top var(--es-fast) var(--es-ease), bottom var(--es-fast) var(--es-ease);
+}
+
+.es-btn:hover,
+.es-btn:focus-visible,
+es-button[active] .es-btn {
+  color: var(--es-gold);
+  background: var(--es-surface-hover);
+  border-color: var(--es-border-strong);
+  box-shadow: var(--es-gold-glow), inset 0 0 24px rgba(243, 201, 91, 0.08);
+}
+
+.es-btn:hover::before,
+.es-btn:focus-visible::before,
+es-button[active] .es-btn::before {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.es-btn:hover::after,
+.es-btn:focus-visible::after,
+es-button[active] .es-btn::after {
+  top: 0;
+  bottom: 0;
+  background: var(--es-gold);
+}
+
+.es-btn:active {
+  transform: translateX(2px);
+}
+
+es-button[variant="menu"] .es-btn {
+  min-height: 52px;
+  padding: 13px 20px;
+  font-size: 16px;
+}
+
+es-button[variant="primary"] .es-btn {
+  color: var(--es-gold-bright);
+  border-color: var(--es-border-gold-soft);
+  background: linear-gradient(90deg, rgba(243, 201, 91, 0.14), rgba(14, 30, 42, 0.72));
+}
+
+es-button[variant="ghost"] .es-btn {
+  min-height: 36px;
+  padding: 7px 12px;
+  font-size: 13px;
+  letter-spacing: var(--es-tracking-normal);
+  background: rgba(8, 18, 26, 0.48);
+}
+
+es-button[variant="danger"] .es-btn:hover,
+es-button[variant="danger"] .es-btn:focus-visible {
+  color: #ffd0c4;
+  border-color: var(--es-danger);
+  background: linear-gradient(90deg, var(--es-danger-dim), rgba(20, 14, 16, 0.72));
+  box-shadow: 0 0 16px rgba(240, 101, 67, 0.25);
+}
+
+es-button[variant="danger"] .es-btn:hover::after,
+es-button[variant="danger"] .es-btn:focus-visible::after {
+  background: var(--es-danger);
+}
+
+es-button[disabled] .es-btn {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.es-btn-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.es-btn-badge {
+  font-size: 12px;
+  letter-spacing: var(--es-tracking-normal);
+  color: var(--es-text-muted);
+}
+
+.es-btn:hover .es-btn-badge,
+es-button[active] .es-btn .es-btn-badge {
+  color: var(--es-gold-bright);
+}
+
+/* --------------------------------------------------------------------------
+   <es-panel> — Dark translucent tactical frame with hairline & diamond accents
+   -------------------------------------------------------------------------- */
+es-panel {
+  display: block;
+  position: relative;
+  background: var(--es-surface-1);
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius);
+  backdrop-filter: blur(var(--es-blur));
+  -webkit-backdrop-filter: blur(var(--es-blur));
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(220, 242, 255, 0.14);
+}
+
+es-panel[accent="gold"] {
+  border-color: var(--es-border-gold-soft);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(243, 201, 91, 0.32);
+}
+
+es-panel[diamond]::before,
+es-panel[diamond]::after {
+  content: '';
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--es-gold);
+  background: var(--es-bg-void);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+es-panel[diamond]::before {
+  top: -4px;
+  left: -4px;
+}
+
+es-panel[diamond]::after {
+  bottom: -4px;
+  right: -4px;
+}
+
+.es-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--es-space-3);
+  padding: 13px 18px 11px;
+  border-bottom: 1px solid var(--es-border-subtle);
+  background: linear-gradient(90deg, rgba(243, 201, 91, 0.06), transparent 65%);
+}
+
+.es-panel-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: var(--es-tracking-wide);
+  text-transform: uppercase;
+  color: var(--es-gold);
+}
+
+.es-panel-subtitle {
+  font-size: 11px;
+  letter-spacing: var(--es-tracking-normal);
+  text-transform: uppercase;
+  color: var(--es-text-muted);
+}
+
+.es-panel-body {
+  padding: 16px 18px;
+}
+
+/* --------------------------------------------------------------------------
+   <es-keycap> & <es-badge>
+   -------------------------------------------------------------------------- */
+es-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 7px;
+  font-family: var(--es-font-ui);
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--es-bg-void);
+  background: var(--es-text-primary);
+  border-radius: 2px;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+es-keycap[variant="outline"] {
+  color: var(--es-gold);
+  background: rgba(8, 18, 26, 0.72);
+  border: 1px solid var(--es-border-gold-soft);
+  box-shadow: none;
+}
+
+es-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  font-size: 11px;
+  letter-spacing: var(--es-tracking-normal);
+  text-transform: uppercase;
+  color: var(--es-text-primary);
+  background: rgba(16, 34, 46, 0.78);
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius);
+}
+
+es-badge[tone="gold"] {
+  color: var(--es-gold-bright);
+  border-color: var(--es-border-gold-soft);
+  background: var(--es-gold-dim);
+}
+
+es-badge[tone="cyan"] {
+  color: var(--es-cyan);
+  border-color: rgba(114, 214, 232, 0.4);
+  background: var(--es-cyan-dim);
+}
+
+es-badge[tone="green"] {
+  color: var(--es-green);
+  border-color: rgba(183, 239, 89, 0.36);
+  background: rgba(183, 239, 89, 0.12);
+}
+
+/* --------------------------------------------------------------------------
+   <es-tabs> — EVERSPACE top navigation bar with Q / E keycaps
+   -------------------------------------------------------------------------- */
+es-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.es-tabs-list {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--es-border-subtle);
+  padding: 0 4px;
+}
+
+.es-tab-btn {
+  position: relative;
+  padding: 9px 16px;
+  font-family: var(--es-font-ui);
+  font-size: 14px;
+  letter-spacing: var(--es-tracking-wide);
+  text-transform: uppercase;
+  color: var(--es-text-secondary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  outline: none;
+  transition: color var(--es-fast) var(--es-ease), background var(--es-fast) var(--es-ease);
+}
+
+.es-tab-btn::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  background: transparent;
+  transition: background var(--es-fast) var(--es-ease), left var(--es-fast) var(--es-ease), right var(--es-fast) var(--es-ease);
+}
+
+.es-tab-btn:hover,
+.es-tab-btn:focus-visible {
+  color: var(--es-text-primary);
+  background: rgba(180, 220, 240, 0.06);
+}
+
+.es-tab-btn[aria-selected="true"] {
+  color: var(--es-gold);
+}
+
+.es-tab-btn[aria-selected="true"]::after {
+  left: 4px;
+  right: 4px;
+  background: var(--es-gold);
+  box-shadow: 0 0 10px rgba(243, 201, 91, 0.6);
+}
+
+.es-tab-key {
+  cursor: pointer;
+  opacity: 0.9;
+  transition: transform var(--es-fast) var(--es-ease), opacity var(--es-fast) var(--es-ease);
+}
+
+.es-tab-key:hover {
+  opacity: 1;
+  transform: scale(1.06);
+}
+
+/* --------------------------------------------------------------------------
+   Setting Row Shared Structure (used inside <es-select>, <es-toggle>, <es-slider>)
+   -------------------------------------------------------------------------- */
+es-select,
+es-toggle,
+es-slider {
+  display: block;
+  padding: 15px 0;
+  border-bottom: 1px solid var(--es-border-subtle);
+}
+
+.es-panel-body > es-select:first-child,
+.es-panel-body > es-toggle:first-child,
+.es-panel-body > es-slider:first-child {
+  padding-top: 2px;
+}
+
+.es-panel-body > es-select:last-child,
+.es-panel-body > es-toggle:last-child,
+.es-panel-body > es-slider:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.es-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 1fr) minmax(240px, 340px);
+  align-items: center;
+  gap: 16px;
+}
+
+.es-row-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.es-row-label {
+  font-size: 14px;
+  letter-spacing: var(--es-tracking-normal);
+  text-transform: uppercase;
+  color: var(--es-text-primary);
+}
+
+.es-row-hint {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--es-text-muted);
+  line-height: 1.35;
+}
+
+/* --------------------------------------------------------------------------
+   <es-select> — EVERSPACE arrow stepper + clickable segmented bar
+   -------------------------------------------------------------------------- */
+es-select {
+  display: block;
+}
+
+.es-select-control {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.es-select-bar {
+  display: grid;
+  grid-template-columns: 34px 1fr 34px;
+  align-items: stretch;
+  border: 1px solid var(--es-border);
+  background: rgba(6, 15, 22, 0.78);
+  border-radius: var(--es-radius);
+  transition: border-color var(--es-fast) var(--es-ease), box-shadow var(--es-fast) var(--es-ease);
+}
+
+.es-select-bar:hover,
+.es-select-bar:focus-within {
+  border-color: var(--es-border-gold);
+  box-shadow: 0 0 14px rgba(243, 201, 91, 0.16);
+}
+
+.es-select-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--es-font-ui);
+  font-size: 14px;
+  color: var(--es-text-secondary);
+  background: rgba(20, 38, 52, 0.45);
+  border: none;
+  cursor: pointer;
+  padding: 0;
+  transition: color var(--es-fast), background var(--es-fast);
+}
+
+.es-select-arrow:first-child {
+  border-right: 1px solid var(--es-border-subtle);
+}
+
+.es-select-arrow:last-child {
+  border-left: 1px solid var(--es-border-subtle);
+}
+
+.es-select-arrow:hover {
+  color: var(--es-gold);
+  background: rgba(243, 201, 91, 0.14);
+}
+
+.es-select-value {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 14px;
+  letter-spacing: var(--es-tracking-normal);
+  text-transform: uppercase;
+  color: var(--es-gold);
+  text-align: center;
+  user-select: none;
+}
+
+.es-select-sub {
+  font-size: 11px;
+  color: var(--es-text-muted);
+}
+
+.es-select-pips {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+}
+
+.es-select-pip {
+  height: 6px;
+  padding: 0;
+  border: 1px solid var(--es-border-subtle);
+  background: rgba(16, 32, 44, 0.65);
+  cursor: pointer;
+  transition: background var(--es-fast), border-color var(--es-fast), box-shadow var(--es-fast);
+}
+
+.es-select-pip:hover {
+  border-color: var(--es-border-strong);
+  background: rgba(180, 220, 240, 0.25);
+}
+
+.es-select-pip[data-active="true"] {
+  background: var(--es-gold);
+  border-color: var(--es-gold-bright);
+  box-shadow: 0 0 8px rgba(243, 201, 91, 0.5);
+}
+
+/* --------------------------------------------------------------------------
+   <es-toggle> — Crisp EVERSPACE rectangular switch
+   -------------------------------------------------------------------------- */
+es-toggle {
+  display: block;
+}
+
+.es-toggle-btn {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+  min-height: 36px;
+  padding: 2px;
+  gap: 2px;
+  background: rgba(6, 15, 22, 0.78);
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius);
+  cursor: pointer;
+  font-family: var(--es-font-ui);
+  outline: none;
+  transition: border-color var(--es-fast);
+}
+
+.es-toggle-btn:hover,
+.es-toggle-btn:focus-visible {
+  border-color: var(--es-border-gold);
+}
+
+.es-toggle-seg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  letter-spacing: var(--es-tracking-normal);
+  text-transform: uppercase;
+  color: var(--es-text-muted);
+  transition: background var(--es-fast), color var(--es-fast), box-shadow var(--es-fast);
+}
+
+.es-toggle-seg[data-on="true"] {
+  color: var(--es-bg-void);
+  background: var(--es-gold);
+  box-shadow: 0 0 12px rgba(243, 201, 91, 0.35);
+}
+
+.es-toggle-seg[data-off="true"] {
+  color: var(--es-text-primary);
+  background: rgba(120, 160, 180, 0.22);
+}
+
+/* --------------------------------------------------------------------------
+   <es-slider> — Tactical numeric slider with gold fill
+   -------------------------------------------------------------------------- */
+es-slider {
+  display: block;
+}
+
+.es-slider-wrap {
+  display: grid;
+  grid-template-columns: 1fr 56px;
+  align-items: center;
+  gap: 12px;
+}
+
+.es-slider-track {
+  position: relative;
+  height: 28px;
+  display: flex;
+  align-items: center;
+}
+
+.es-slider-rail {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  background: rgba(6, 15, 22, 0.85);
+  border: 1px solid var(--es-border);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.es-slider-fill {
+  height: 100%;
+  background: linear-gradient(90deg, rgba(243, 201, 91, 0.65), var(--es-gold-bright));
+  box-shadow: 0 0 10px rgba(243, 201, 91, 0.4);
+}
+
+.es-slider-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.es-slider-thumb {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 18px;
+  background: var(--es-text-primary);
+  border: 1px solid var(--es-gold);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  box-shadow: 0 0 8px rgba(243, 201, 91, 0.45);
+}
+
+.es-slider-val {
+  text-align: right;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: var(--es-gold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* --------------------------------------------------------------------------
+   <es-stat-card> — EVERSPACE attribute/telemetry card with segmented pips
+   -------------------------------------------------------------------------- */
+es-stat-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  background: rgba(8, 18, 27, 0.72);
+  border: 1px solid var(--es-border-subtle);
+  border-left: 2px solid var(--es-gold);
+  border-radius: var(--es-radius);
+}
+
+es-stat-card[accent="cyan"] {
+  border-left-color: var(--es-cyan);
+}
+
+es-stat-card[accent="blue"] {
+  border-left-color: var(--es-blue);
+}
+
+es-stat-card[accent="green"] {
+  border-left-color: var(--es-green);
+}
+
+.es-stat-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.es-stat-val {
+  font-size: 17px;
+  letter-spacing: 0.06em;
+  color: var(--es-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.es-stat-label {
+  font-size: 11px;
+  letter-spacing: var(--es-tracking-normal);
+  text-transform: uppercase;
+  color: var(--es-text-muted);
+}
+
+.es-stat-bars {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.es-stat-pip {
+  width: 10px;
+  height: 3px;
+  background: rgba(160, 200, 220, 0.16);
+}
+
+.es-stat-pip[data-on="true"] {
+  background: var(--es-gold);
+  box-shadow: 0 0 6px rgba(243, 201, 91, 0.45);
+}
+
+es-stat-card[accent="cyan"] .es-stat-pip[data-on="true"] {
+  background: var(--es-cyan);
+  box-shadow: 0 0 6px rgba(114, 214, 232, 0.45);
+}
+
+es-stat-card[accent="green"] .es-stat-pip[data-on="true"] {
+  background: var(--es-green);
+  box-shadow: 0 0 6px rgba(183, 239, 89, 0.45);
+}
+
+/* --------------------------------------------------------------------------
+   <es-footer> — EVERSPACE bottom action prompt bar
+   -------------------------------------------------------------------------- */
+es-footer {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 10px clamp(16px, 3vw, 38px);
+  background: var(--es-surface-footer);
+  border-top: 1px solid var(--es-border-subtle);
+  backdrop-filter: blur(var(--es-blur));
+  -webkit-backdrop-filter: blur(var(--es-blur));
+}
+
+.es-footer-group {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.es-footer-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  font-family: var(--es-font-ui);
+  font-size: 13px;
+  letter-spacing: var(--es-tracking-normal);
+  text-transform: uppercase;
+  color: var(--es-text-secondary);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  outline: none;
+  transition: color var(--es-fast);
+}
+
+.es-footer-action:hover,
+.es-footer-action:focus-visible {
+  color: var(--es-gold);
+}
+
+/* --------------------------------------------------------------------------
+   <es-hud-strip> — Compact EVERSPACE glass pill for live HUD telemetry/actions
+   -------------------------------------------------------------------------- */
+es-hud-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 13px;
+  background: rgba(8, 18, 26, 0.72);
+  border: 1px solid var(--es-border);
+  border-radius: var(--es-radius);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  font-size: 12px;
+  letter-spacing: var(--es-tracking-normal);
+  text-transform: uppercase;
+  color: var(--es-text-secondary);
+}
+
+/* --------------------------------------------------------------------------
+   Responsive layout adjustments
+   -------------------------------------------------------------------------- */
+@media (max-width: 720px) {
+  .es-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .es-tab-btn {
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  .es-overlay-watermark {
+    font-size: 48px;
+    bottom: 52px;
+  }
+}
