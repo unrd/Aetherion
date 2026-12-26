@@ -576,89 +576,96 @@ export class AetherionRenderer {
     const sizeScale = clamp(1.0 + dist * 0.00018, 1.0, 4.2);
 
     if (style === 'gangut') {
-      // Rich contour & docking lights all around Gangut Space Hub (span ~597x325x558m!)
+      // Rich contour, warm dock-window illumination & prominent blinking red/cyan lights around Gangut Space Hub!
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2;
         const r = 286;
+        const isRed = i % 4 === 0;
         const isWarm = i % 2 === 0;
-        const col = isWarm ? [1.0, 0.72, 0.28] : [0.28, 0.88, 1.0];
-        const pulse = (i % 4 === 0) ? -(i * 0.17 + 0.05) : (0.15 + i * 0.06);
-        push(Math.cos(a) * r, isWarm ? 18 : -16, Math.sin(a) * r, 11.5 * sizeScale, col, pulse);
+        const col = isRed ? [1.0, 0.22, 0.16] : (isWarm ? [1.0, 0.76, 0.30] : [0.28, 0.90, 1.0]);
+        const pulse = isRed ? -(i * 0.17 + 0.04) : (0.15 + i * 0.06);
+        push(Math.cos(a) * r, isWarm ? 20 : -18, Math.sin(a) * r, (isRed ? 15.0 : 12.0) * sizeScale, col, pulse);
       }
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2 + 0.26;
         const r = 186;
-        push(Math.cos(a) * r, 58, Math.sin(a) * r, 9.0 * sizeScale, [0.36, 0.90, 1.0], 0.22 + i * 0.08);
-        push(Math.cos(a) * r, -54, Math.sin(a) * r, 8.5 * sizeScale, [1.0, 0.58, 0.22], 0.44 + i * 0.07);
+        push(Math.cos(a) * r, 58, Math.sin(a) * r, 10.0 * sizeScale, [0.36, 0.92, 1.0], 0.22 + i * 0.08);
+        push(Math.cos(a) * r, -54, Math.sin(a) * r, 9.5 * sizeScale, [1.0, 0.62, 0.24], 0.44 + i * 0.07);
       }
-      // Tall axial spires & 4 cardinal approach docking strobe pairs
-      push(0, 168, 0, 16.0 * sizeScale, [1.0, 0.28, 0.22], -0.05);
-      push(0, -162, 0, 16.0 * sizeScale, [1.0, 0.28, 0.22], -0.55);
+      // Tall axial spires & 4 cardinal approach blinking red warning beacons + white docking strobes
+      push(0, 170, 0, 21.0 * sizeScale, [1.0, 0.20, 0.14], -0.05);
+      push(0, -164, 0, 20.0 * sizeScale, [1.0, 0.20, 0.14], -0.55);
       for (let k = 0; k < 4; k++) {
         const a = k * Math.PI * 0.5;
-        push(Math.cos(a) * 308, 0, Math.sin(a) * 308, 13.5 * sizeScale, [0.95, 0.99, 1.0], -(0.2 + k * 0.25));
-        push(Math.cos(a) * 124, 96, Math.sin(a) * 124, 9.5 * sizeScale, [1.0, 0.82, 0.36], 0.3 + k * 0.2);
+        push(Math.cos(a) * 312, 0, Math.sin(a) * 312, 15.0 * sizeScale, [0.95, 0.99, 1.0], -(0.2 + k * 0.25));
+        push(Math.cos(a) * 124, 98, Math.sin(a) * 124, 11.5 * sizeScale, [1.0, 0.24, 0.16], -(0.35 + k * 0.24));
       }
     } else if (style === 'nimbus') {
       // Airborne Cloud Port «АЭРОС» (station_nimbus.glb, span ~224x234x223m!)
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
         const r = 112;
-        const col = i % 3 === 0 ? [1.0, 0.32, 0.24] : (i % 2 === 0 ? [1.0, 0.80, 0.34] : [0.38, 0.92, 1.0]);
+        const col = i % 3 === 0 ? [1.0, 0.22, 0.16] : (i % 2 === 0 ? [1.0, 0.80, 0.34] : [0.38, 0.92, 1.0]);
         const pulse = i % 3 === 0 ? -(0.12 + i * 0.11) : (0.18 + i * 0.09);
-        push(Math.cos(a) * r, (i % 2 === 0 ? 12 : -14), Math.sin(a) * r, 8.2 * sizeScale, col, pulse);
+        push(Math.cos(a) * r, (i % 2 === 0 ? 12 : -14), Math.sin(a) * r, 9.2 * sizeScale, col, pulse);
       }
-      push(0, 120, 0, 13.0 * sizeScale, [1.0, 0.26, 0.20], -0.08);
-      push(0, -118, 0, 11.5 * sizeScale, [0.38, 0.90, 1.0], -0.58);
+      push(0, 122, 0, 16.5 * sizeScale, [1.0, 0.18, 0.14], -0.08);
+      push(0, -118, 0, 13.0 * sizeScale, [0.38, 0.90, 1.0], -0.58);
       for (let k = 0; k < 4; k++) {
         const a = k * Math.PI * 0.5 + 0.39;
-        push(Math.cos(a) * 76, 62, Math.sin(a) * 76, 7.5 * sizeScale, [1.0, 0.92, 0.72], 0.25 + k * 0.18);
+        push(Math.cos(a) * 76, 62, Math.sin(a) * 76, 8.5 * sizeScale, [1.0, 0.92, 0.72], 0.25 + k * 0.18);
       }
     } else if (style === 'isf') {
       // Ceto I.S.F. Orbital Station (span ~524x599x209m)
       for (let i = 0; i < 14; i++) {
         const a = (i / 14) * Math.PI * 2;
-        push(Math.cos(a) * 255, Math.sin(a) * 140, (i % 2 ? 96 : -96), 11.0 * sizeScale, i % 2 ? [0.26, 0.88, 1.0] : [0.92, 0.97, 1.0], i % 3 === 0 ? -(i * 0.14) : 0.2 + i * 0.05);
+        const isRed = i % 4 === 0;
+        const col = isRed ? [1.0, 0.20, 0.14] : (i % 2 ? [0.26, 0.90, 1.0] : [0.95, 0.98, 1.0]);
+        push(Math.cos(a) * 255, Math.sin(a) * 140, (i % 2 ? 96 : -96), (isRed ? 14.5 : 11.5) * sizeScale, col, isRed ? -(i * 0.16) : 0.2 + i * 0.05);
       }
-      push(0, 298, 0, 16.0 * sizeScale, [1.0, 0.30, 0.22], -0.1);
-      push(0, -296, 0, 16.0 * sizeScale, [0.30, 0.88, 1.0], -0.6);
-      push(262, 0, 0, 13.0 * sizeScale, [1.0, 0.78, 0.32], -0.35);
-      push(-262, 0, 0, 13.0 * sizeScale, [1.0, 0.78, 0.32], -0.85);
+      push(0, 300, 0, 21.0 * sizeScale, [1.0, 0.20, 0.14], -0.1);
+      push(0, -298, 0, 19.0 * sizeScale, [1.0, 0.22, 0.16], -0.6);
+      push(264, 0, 0, 15.0 * sizeScale, [1.0, 0.78, 0.32], -0.35);
+      push(-264, 0, 0, 15.0 * sizeScale, [1.0, 0.78, 0.32], -0.85);
     } else if (style === 'kryon') {
       // Kryon Quarantine Station-3 (span ~533x593x499m)
       for (let i = 0; i < 14; i++) {
         const a = (i / 14) * Math.PI * 2;
-        const col = i % 2 === 0 ? [0.76, 0.44, 1.0] : [0.32, 0.90, 0.96];
-        push(Math.cos(a) * 258, (i % 2 ? 32 : -32), Math.sin(a) * 246, 11.5 * sizeScale, col, i % 3 === 0 ? -(i * 0.16) : 0.25 + i * 0.07);
+        const isRed = i % 4 === 0;
+        const col = isRed ? [1.0, 0.20, 0.14] : (i % 2 === 0 ? [0.76, 0.44, 1.0] : [0.32, 0.92, 0.96]);
+        push(Math.cos(a) * 290, (i % 2 ? 36 : -36), Math.sin(a) * 280, (isRed ? 15.0 : 12.5) * sizeScale, col, isRed ? -(i * 0.16) : 0.25 + i * 0.07);
       }
-      push(0, 296, 0, 16.5 * sizeScale, [1.0, 0.34, 0.24], -0.12);
-      push(0, -294, 0, 16.5 * sizeScale, [1.0, 0.34, 0.24], -0.62);
+      push(0, 340, 0, 22.0 * sizeScale, [1.0, 0.20, 0.14], -0.12);
+      push(0, -335, 0, 21.0 * sizeScale, [1.0, 0.20, 0.14], -0.62);
     } else if (style === 'outer') {
       // Aetheris Outer Relay «АРГОС» (span ~348x538x420m)
       for (let i = 0; i < 12; i++) {
         const a = (i / 12) * Math.PI * 2;
-        const col = i % 2 === 0 ? [1.0, 0.34, 0.22] : [1.0, 0.80, 0.34];
-        push(Math.cos(a) * 184, (i % 2 ? 44 : -44), Math.sin(a) * 204, 10.5 * sizeScale, col, i % 3 === 0 ? -(i * 0.18) : 0.2 + i * 0.09);
+        const col = i % 2 === 0 ? [1.0, 0.22, 0.16] : [1.0, 0.80, 0.34];
+        push(Math.cos(a) * 192, (i % 2 ? 46 : -46), Math.sin(a) * 212, 12.0 * sizeScale, col, i % 2 === 0 ? -(i * 0.18) : 0.2 + i * 0.09);
       }
-      push(0, 268, 0, 15.5 * sizeScale, [1.0, 0.24, 0.18], -0.04);
-      push(0, -264, 0, 15.5 * sizeScale, [0.36, 0.88, 1.0], -0.54);
+      push(0, 286, 0, 20.0 * sizeScale, [1.0, 0.18, 0.14], -0.04);
+      push(0, -280, 0, 18.0 * sizeScale, [0.36, 0.88, 1.0], -0.54);
     } else if (style === 'venator') {
-      // Venator-class Star Destroyer (span ~688x327x1080m!): bridge towers, prow running lights & aft ion bank!
-      push(-44, 156, -240, 13.0 * sizeScale, [0.92, 0.97, 1.0], 0.15);
-      push(44, 156, -240, 13.0 * sizeScale, [0.92, 0.97, 1.0], 0.45);
-      push(-44, 178, -240, 11.0 * sizeScale, [1.0, 0.30, 0.22], -0.12);
-      push(44, 178, -240, 11.0 * sizeScale, [1.0, 0.30, 0.22], -0.62);
+      // Venator-class Star Destroyer: twin bridge towers + distinct gently blinking crimson stern & upper mast beacons!
+      push(-44, 156, -240, 14.0 * sizeScale, [0.92, 0.97, 1.0], 0.15);
+      push(44, 156, -240, 14.0 * sizeScale, [0.92, 0.97, 1.0], 0.45);
+      // Distinct blinking red navigation beacons on top bridge spires & upper dorsal stern!
+      push(-44, 186, -242, 17.5 * sizeScale, [1.0, 0.16, 0.12], -0.12);
+      push(44, 186, -242, 17.5 * sizeScale, [1.0, 0.16, 0.12], -0.62);
+      push(0, 118, -468, 22.0 * sizeScale, [1.0, 0.14, 0.10], -0.35);
+      push(0, 74, -528, 18.5 * sizeScale, [1.0, 0.18, 0.12], -0.82);
       // Wedge prow & flank running beacons (port crimson / starboard emerald-cyan)
       for (let i = 0; i < 6; i++) {
         const t = i / 5;
         const z = mix(480, -340, t);
         const x = mix(52, 326, t);
-        push(-x, 12, z, 10.5 * sizeScale, [1.0, 0.38, 0.24], i % 2 === 0 ? -(0.1 + i * 0.16) : 0.3);
-        push(x, 12, z, 10.5 * sizeScale, [0.32, 0.92, 1.0], i % 2 === 0 ? -(0.35 + i * 0.16) : 0.6);
+        push(-x, 12, z, 11.0 * sizeScale, [1.0, 0.26, 0.18], i % 2 === 0 ? -(0.1 + i * 0.16) : 0.3);
+        push(x, 12, z, 11.0 * sizeScale, [0.32, 0.92, 1.0], i % 2 === 0 ? -(0.35 + i * 0.16) : 0.6);
       }
-      // Dorsal ventral flight-deck strip & glowing aft engine bank
+      // Dorsal flight-deck strip & glowing aft engine bank
       for (let i = 0; i < 4; i++) {
-        push(0, 48, 360 - i * 145, 9.0 * sizeScale, [1.0, 0.82, 0.40], 0.12 + i * 0.2);
+        push(0, 48, 360 - i * 145, 9.5 * sizeScale, [1.0, 0.82, 0.40], 0.12 + i * 0.2);
       }
       for (const [ex, ey] of [[-128, -14], [-64, -10], [64, -10], [128, -14], [-96, 26], [96, 26]]) {
         push(ex, ey, -532, 24.0 * sizeScale, [0.34, 0.82, 1.0], 0.4 + ex * 0.01);
@@ -1000,6 +1007,8 @@ export class AetherionRenderer {
     gl.uniform1f(u.uUseTag, opts.useTag ? 1.0 : 0.0);
     gl.uniform1f(u.uIsCockpit, opts.isCockpit ? 1.0 : 0.0);
     if (u.uHangarMode) gl.uniform1f(u.uHangarMode, opts.hangarMode ? 1.0 : 0.0);
+    if (u.uStationFill) gl.uniform1f(u.uStationFill, opts.stationFill ? 1.0 : 0.0);
+    if (u.uMuzzleGlow) gl.uniform1f(u.uMuzzleGlow, opts.muzzleGlow || 0.0);
     if (u.uBlackHoleObj) gl.uniform1f(u.uBlackHoleObj, opts.blackHoleObj ? 1.0 : 0.0);
     if (u.uStormRain) gl.uniform1f(u.uStormRain, opts.stormRain || 0.0);
     gl.uniform1f(u.uReentryHeat, opts.reentryHeat || 0.0);
@@ -1084,6 +1093,7 @@ export class AetherionRenderer {
       warpCharge, warpAmount, warpExit, flash, damageFlash,
       ship, shipAlive, shipModelId = 'aetherion',
       cockpitSway = [0, 0, 0], cockpitStick = [0, 0], cockpitThrottle = 0.35,
+      muzzleGlow = 0,
       isMap3d = false, galaxyMode = 0,
       hangarState = null,
       skyPlanets = [], surfaceBlasts = [],
@@ -1221,6 +1231,7 @@ export class AetherionRenderer {
       gl.uniform1f(us.uCloudVeil, cloudVeil);
       gl.uniform1f(us.uReentryHeat, isMap3d ? 0.0 : reentryHeat);
       gl.uniform1f(us.uSolarHeat, isMap3d ? 0.0 : solarHeat);
+      if (us.uMapMode) gl.uniform1f(us.uMapMode, isMap3d ? 1.0 : 0.0);
       gl.uniform1f(us.uWarpCharge, isMap3d ? 0.0 : warpCharge);
       gl.uniform1f(us.uWarp, isMap3d ? 0.0 : warpAmount);
       gl.uniform1f(us.uWarpExit, isMap3d ? 0.0 : warpExit);
@@ -1463,6 +1474,7 @@ export class AetherionRenderer {
           if (glbModel) {
             this._drawGlbModel(glbModel, stRel, stBasis, 1.0, cam, sys, time, liveSunDir, {
               useTag: false,
+              stationFill: true,
             });
             this._useCommon(this.progMesh, cam, sys, time, liveSunDir);
           } else if (stDist < 18000) {
@@ -1488,6 +1500,7 @@ export class AetherionRenderer {
             const vBasis = lookBasis(vFwd, Y_AXIS);
             this._drawGlbModel(this.glb.venatorDestroyer, vRel, vBasis, 1.0, cam, sys, time, liveSunDir, {
               useTag: false,
+              stationFill: true,
             });
             this._useCommon(this.progMesh, cam, sys, time, liveSunDir);
             this._emitStationBeacons(frameBeacons, vRel, vBasis, 'venator', vDist);
@@ -1592,6 +1605,7 @@ export class AetherionRenderer {
             if (this.glb.stationNimbus) {
               this._drawGlbModel(this.glb.stationNimbus, pRel, pBasis, 1.0, cam, sys, time, liveSunDir, {
                 useTag: false,
+                stationFill: true,
                 fogColor, fogStart, fogEnd,
               });
               this._useCommon(this.progMesh, cam, sys, time, liveSunDir);
@@ -1955,6 +1969,7 @@ export class AetherionRenderer {
       this._drawGlbModel(this.glb.cockpitWasp, swayRel, cam.basis, 1.0, cam, sys, time, liveSunDir, {
         nearPlane: 0.045,
         isCockpit: true,
+        muzzleGlow,
         stormRain,
         useTag: false,
         partAnim: (part) => {
@@ -2033,9 +2048,10 @@ export class AetherionRenderer {
       flareVis = sunAlign * marginX * marginY
         * clamp(1.0 - cloudVeil * 1.25, 0, 1)
         * clamp(1.0 - warpAmount * 4.0, 0, 1)
-        * horFade;
+        * horFade
+        * (isMap3d ? 0.667 : 1.0); // 1.5x gentler sun flare when viewing 3D Map [M]!
     }
-    gl.uniform4f(up.uSunFlare, sunProj.x, this.H - sunProj.y, flareStrength, clamp(flareVis, 0, 1));
+    gl.uniform4f(up.uSunFlare, sunProj.x, this.H - sunProj.y, flareStrength * (isMap3d ? 0.667 : 1.0), clamp(flareVis, 0, 1));
 
     for (let idx = 0; idx < 2; idx++) {
       const nozOff = activeShipSpec.nozzles[idx];
@@ -2081,13 +2097,16 @@ export class AetherionRenderer {
     gl.uniform1f(ud.uRadCenterClear, radCenterClear);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // PASS 7B: Smooth Non-Pixelated Native-Resolution 3D Volumetric Laser / Plasma Bolts!
+    // PASS 7B: Cinema-Grade EVERSPACE 2 / Star Wars 3-Layer Blaster Bolts (bloom + motion-blur + exact cockpit mask!)
     if (!inHangar && !isMap3d && projectiles && projectiles.length > 0 && galaxyMode < 0.5) {
       gl.enable(gl.BLEND);
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
       gl.activeTexture(gl.TEXTURE9);
       gl.bindTexture(gl.TEXTURE_2D, this.depthTex);
       const us3 = this._useCommon(this.progShot3d, cam, sys, time, liveSunDir);
+      gl.uniform1i(us3.uSceneColor, 3);
       gl.uniform1i(us3.uSceneDepth, 9);
       gl.uniform2f(us3.uDisplaySize, this.displayW, this.displayH);
       gl.bindVertexArray(this.shot3dVao);
@@ -2096,20 +2115,23 @@ export class AetherionRenderer {
         if (!pr.alive) continue;
         const pRel = sub(pr.pos, cam.pos);
         const dP = len(pRel);
-        if (dP > 2800 || dot(pRel, cam.basis[2]) < -20) continue;
+        if (dP > 2800 || dot(pRel, cam.basis[2]) < (cam.isCockpit ? 4.5 : 1.5)) continue;
         const dir = unit(pr.vel);
         const upRef = Math.abs(dir[1]) > 0.95 ? X_AXIS : Y_AXIS;
         const bBasis = lookBasis(dir, upRef);
-        // Center bolt slightly behind tip so nose meets impact cleanly
-        const midRel = ma(pRel, dir, -6.5);
-        const col = pr.faction === 'ally' ? [0.34, 0.96, 0.80]
-          : pr.fromPlayer ? [0.30, 0.88, 1.0]
-            : [1.0, 0.28, 0.14];
+        const col = pr.faction === 'ally' ? [0.28, 0.98, 0.78]
+          : pr.fromPlayer ? [0.24, 0.86, 1.0]
+            : [1.0, 0.26, 0.12];
         const core = pr.faction === 'ally' ? [0.92, 1.0, 0.96]
-          : pr.fromPlayer ? [0.96, 1.0, 1.0]
-            : [1.0, 0.92, 0.68];
-        const thick = pr.fromPlayer ? 0.56 : 0.62;
-        const halfLen = pr.fromPlayer ? 11.2 : 9.6;
+          : pr.fromPlayer ? [0.98, 1.0, 1.0]
+            : [1.0, 0.94, 0.76];
+        const distBoost = 1.0 + clamp(dP / 340.0, 0.0, 1.45);
+        const fullHalfLen = (pr.fromPlayer ? 6.2 : 5.4) * (1.0 + clamp(dP / 650.0, 0.0, 0.65));
+        // Unfurl smoothly out of the muzzle so the trailing wake NEVER reaches behind the wingtips or camera!
+        const maxBack = pr.dist !== undefined ? Math.max(1.2, pr.dist * 0.45) : fullHalfLen;
+        const halfLen = Math.min(fullHalfLen, maxBack);
+        const midRel = ma(pRel, dir, -halfLen * 0.65);
+        const thick = (pr.fromPlayer ? 0.34 : 0.40) * distBoost;
         gl.uniform3fv(us3.uObjRelPos, midRel);
         gl.uniformMatrix3fv(us3.uObjBasis, false, flattenMat3(bBasis));
         gl.uniform3f(us3.uShotScale, thick, thick, halfLen);

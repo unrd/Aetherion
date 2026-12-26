@@ -10,6 +10,7 @@
 
 import { SYSTEMS, UNCHARTED_SYSTEMS } from './data.js';
 import { pixelIcon } from './icons.js';
+import { MapPreviewRenderer } from './map-preview.js';
 import {
   add, basisToQ, clamp, cross, damp, dot, ease, formatDist, len, lerp3,
   lookBasis, ma, mix, mul, qSlerp, qToBasis, sub, TAU, unit, X_AXIS, Y_AXIS,
@@ -61,6 +62,9 @@ export class Map3DController {
     this._bound = false;
     this._lastClickId = null;
     this._lastClickAt = 0;
+    this._lastInspectAt = 0;
+    this._nodeEls = new Map();
+    this.previewRenderer = null;
   }
 
   bindDom() {
@@ -68,6 +72,11 @@ export class Map3DController {
     const overlay = $('map3dOverlay');
     if (!overlay) return;
     this._bound = true;
+
+    const pvCanvas = $('map3dPreviewCanvas');
+    if (pvCanvas && !this.previewRenderer) {
+      this.previewRenderer = new MapPreviewRenderer(pvCanvas);
+    }
 
     overlay.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -301,6 +310,7 @@ export class Map3DController {
     this.mapCloudVeil = 0;
     this.panKeys = {};
     this.dragMode = null;
+    this._clearMarkerNodes();
     if (this.flightCam) {
       app.cam.pos = [...this.flightCam.pos];
       app.cam.basis = this.flightCam.basis.map((c) => [...c]);
@@ -359,7 +369,7 @@ export class Map3DController {
     if (this.focusObjId === 'ship') return 180;
     if (vs.station && this.focusObjId === vs.station.id) return 1400;
     if (vs.extraStations?.some((s) => s.id === this.focusObjId)) return 1400;
-    if (vs.blackHole && this.focusObjId === vs.blackHole.id) return 42000;
+    if (vs.blackHole && this.focusObjId === vs.blackHole.id) return 62000;
     if (vs.venator && this.focusObjId === vs.venator.id) return 2400;
     const pl = vs.planets.find((p) => p.id === this.focusObjId);
     if (pl) return Math.max(pl.radius * 2.1, 8800);
@@ -490,13 +500,30 @@ export class Map3DController {
     this._syncCard();
   }
 
+  _ensurePreviewGlb(item) {
+    if (!item || !this.app.renderer?.ensureLazyGlb) return;
+    if (item.kind === 'station') {
+      const k = item.obj?.glbKey || (item.obj?.useGangutHub ? 'gangutHub' : null);
+      if (k && k !== 'gangutHub') this.app.renderer.ensureLazyGlb(k);
+    } else if (item.kind === 'airport') {
+      this.app.renderer.ensureLazyGlb('stationNimbus');
+    } else if (item.kind === 'venator') {
+      this.app.renderer.ensureLazyGlb('venatorDestroyer');
+    } else if (item.kind === 'blackhole') {
+      this.app.renderer.ensureLazyGlb('theiaBlackHole');
+    }
+  }
+
   _focusAndInspect(item) {
     if (!item) return;
     const wasGal = this.targetDist > LEVEL_RANGES.GALAXY_MIN;
     const wasSurf = this.originMode === 'surface' && this._isCurrentSys() && this.targetDist <= LEVEL_RANGES.SURFACE_MAX;
+    this.selected = item;
+    this._ensurePreviewGlb(item);
     if (item.kind === 'uncharted') {
       this.focusObjId = item.id;
       this.targetFocus = [...item.pos];
+      this._syncCard();
       return;
     }
     if (item.kind === 'system') {
@@ -508,27 +535,28 @@ export class Map3DController {
     this.targetFocus = [...item.pos];
     if (wasGal || wasSurf) this.focus = [...item.pos];
     if (item.kind === 'planet') {
-      this.targetDist = Math.max(item.obj.radius * 4.4, 21000);
-      this.targetElev = 0.34;
+      this.targetDist = Math.max(item.obj.radius * 3.8, 18500);
+      this.targetElev = 0.32;
     } else if (item.kind === 'station') {
-      this.targetDist = 2600;
-      this.targetElev = 0.38;
+      this.targetDist = 2500;
+      this.targetElev = 0.36;
     } else if (item.kind === 'blackhole') {
-      this.targetDist = 68000;
-      this.targetElev = 0.34;
+      this.targetDist = 115000;
+      this.targetElev = 0.30;
     } else if (item.kind === 'venator') {
-      this.targetDist = 3200;
-      this.targetElev = 0.34;
+      this.targetDist = 3000;
+      this.targetElev = 0.32;
     } else if (item.kind === 'ship') {
       this.targetDist = 420;
       this.targetElev = 0.32;
     } else if (item.kind === 'star') {
-      this.targetDist = Math.max(item.obj.dangerRadius * 2.2, 28000);
-      this.targetElev = 0.42;
+      this.targetDist = Math.max(item.obj.dangerRadius * 2.1, 28000);
+      this.targetElev = 0.40;
     } else {
       this.targetDist = 2800;
       this.targetElev = 0.42;
     }
+    this._syncCard();
   }
 
   // Exact camera-basis-aligned XZ pan axes (Fixes inverted A/D: cross(Y, fwd) = [-cos(azim), 0, +sin(azim)]!)
@@ -764,6 +792,9 @@ export class Map3DController {
 
     this._renderOverlayVectorAndMarkers(inSurface);
     this._syncScaleHud();
+    if (this.selected && this.previewRenderer) {
+      this.previewRenderer.render(this.selected, app, app.time);
+    }
   }
 
   // Exact near-plane frustum segment clipping (z <= 0.5) so 3D lines NEVER streak backwards!
@@ -1006,9 +1037,20 @@ export class Map3DController {
         }
       }
 
-      // 2. Red dashed Star lethal corona OR Black Hole 100 СВ.Л. Gravity Well boundary!
+      // 2. Red dashed Star lethal corona OR Black Hole 2-tier Gravity Boundary (75 СВ.Л. warn / 48 СВ.Л. auto-turnback!)
       const hazardCenter = star || sys.blackHole;
       if (hazardCenter) {
+        if (sys.blackHole && sys.blackHole.warnRadius) {
+          const wPts = [];
+          for (let i = 0; i < 64; i++) {
+            const a = (i / 64) * TAU;
+            wPts.push([hazardCenter.pos[0] + Math.cos(a) * sys.blackHole.warnRadius, hazardCenter.pos[1], hazardCenter.pos[2] + Math.sin(a) * sys.blackHole.warnRadius]);
+          }
+          const wPath = this._polylinePath(wPts, true, vw, vh);
+          if (wPath) {
+            paths.push(`<path d="${wPath}" fill="none" stroke="rgba(255,190,72,0.52)" stroke-width="1.2" stroke-dasharray="8 6"/>`);
+          }
+        }
         const dPts = [];
         for (let i = 0; i < 64; i++) {
           const a = (i / 64) * TAU;
@@ -1016,7 +1058,7 @@ export class Map3DController {
         }
         const dPath = this._polylinePath(dPts, true, vw, vh);
         if (dPath) {
-          paths.push(`<path d="${dPath}" fill="none" stroke="rgba(240,101,67,0.78)" stroke-width="1.4" stroke-dasharray="6 5"/>`);
+          paths.push(`<path d="${dPath}" fill="none" stroke="rgba(240,101,67,0.82)" stroke-width="1.4" stroke-dasharray="6 5"/>`);
         }
       }
 
@@ -1051,7 +1093,7 @@ export class Map3DController {
       }
       if (sys.blackHole) {
         pushNode(sys.blackHole.id, 'blackhole', 'system blackhole', sys.blackHole.pos, sys.blackHole.name,
-          isCur ? formatDist(len(sub(sys.blackHole.pos, app.ship.pos))) : 'ГРАВИТАЦИОННЫЙ ПРЕДЕЛ 100 СВ.Л.');
+          isCur ? formatDist(len(sub(sys.blackHole.pos, app.ship.pos))) : 'ГРАВИ-ПРЕДЕЛ 48 СВ.Л.');
       }
       if (sys.venator) {
         pushNode(sys.venator.id, 'venator', 'station', sys.venator.pos, sys.venator.name,
@@ -1085,35 +1127,111 @@ export class Map3DController {
 
     svg.innerHTML = paths.join('');
 
-    // Reconcile marker DOM cleanly & bind click + double-click handlers
-    markersEl.innerHTML = nodes.map((n) => `
-      <button type="button" class="map3d-node ${n.cls}" data-node-id="${n.id}" style="left:${n.x.toFixed(1)}px;top:${n.y.toFixed(1)}px${n.color ? `;--node-col:${n.color}` : ''}">
-        <span class="map3d-dot">${n.dotText || ''}</span>
-        <span class="map3d-lbl">${n.title}</span>
-        ${n.sub ? `<span class="map3d-sub">${n.sub}</span>` : ''}
-      </button>
-    `).join('');
+    // Persistent DOM Node Pooling (NEVER destroys buttons at 60 Hz -> 1-click & double-click ALWAYS land!)
+    this._reconcileMarkerNodes(markersEl, nodes);
+  }
 
-    for (const btn of markersEl.querySelectorAll('[data-node-id]')) {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = btn.dataset.nodeId;
-        const now = performance.now();
-        const isDouble = this._lastClickId === id && (now - this._lastClickAt) < 360;
-        this._lastClickId = id;
-        this._lastClickAt = now;
-        const item = this._findObjectById(id);
-        if (!item) return;
-        if (window.ESUI) window.ESUI.playSound('click');
-        this.selected = item;
-        if (isDouble) {
-          this._focusAndInspect(item);
-        } else {
-          this.focusObjId = item.id;
-          this.targetFocus = [...item.pos];
-        }
-        this._syncCard();
-      });
+  _clearMarkerNodes() {
+    const markersEl = $('map3dMarkers');
+    if (markersEl) markersEl.innerHTML = '';
+    this._nodeEls.clear();
+  }
+
+  _handleNodeClick(id, isNativeDblClick = false) {
+    const item = this._findObjectById(id);
+    if (!item) return;
+    const now = performance.now();
+    if (isNativeDblClick) {
+      if (now - this._lastInspectAt < 220) return;
+      this._lastInspectAt = now;
+      if (window.ESUI) window.ESUI.playSound('tab');
+      this._focusAndInspect(item);
+      return;
+    }
+    const isDouble = this._lastClickId === id && (now - this._lastClickAt) < 420;
+    this._lastClickId = id;
+    this._lastClickAt = now;
+    if (window.ESUI) window.ESUI.playSound('click');
+    this.selected = item;
+    if (isDouble) {
+      this._lastInspectAt = now;
+      this._focusAndInspect(item);
+    } else {
+      this.focusObjId = item.id;
+      this.targetFocus = [...item.pos];
+      this._syncCard();
+    }
+  }
+
+  _reconcileMarkerNodes(markersEl, nodes) {
+    const activeIds = new Set();
+    for (const n of nodes) activeIds.add(n.id);
+
+    // Remove obsolete buttons cleanly
+    for (const [id, rec] of this._nodeEls.entries()) {
+      if (!activeIds.has(id)) {
+        rec.btn.remove();
+        this._nodeEls.delete(id);
+      }
+    }
+
+    // Create or smoothly update persistent marker buttons in place!
+    for (const n of nodes) {
+      let rec = this._nodeEls.get(n.id);
+      if (!rec) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.nodeId = n.id;
+        const dotEl = document.createElement('span');
+        dotEl.className = 'map3d-dot';
+        const lblEl = document.createElement('span');
+        lblEl.className = 'map3d-lbl';
+        const subEl = document.createElement('span');
+        subEl.className = 'map3d-sub';
+        btn.append(dotEl, lblEl, subEl);
+        btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this._handleNodeClick(n.id, false);
+        });
+        btn.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          this._handleNodeClick(n.id, true);
+        });
+        markersEl.appendChild(btn);
+        rec = { btn, dotEl, lblEl, subEl, lastCls: '', lastTitle: '', lastSub: '', lastDot: '', lastCol: '' };
+        this._nodeEls.set(n.id, rec);
+      }
+
+      const fullCls = `map3d-node ${n.cls}`;
+      if (rec.lastCls !== fullCls) {
+        rec.btn.className = fullCls;
+        rec.lastCls = fullCls;
+      }
+      rec.btn.style.left = `${n.x.toFixed(1)}px`;
+      rec.btn.style.top = `${n.y.toFixed(1)}px`;
+      const col = n.color || '';
+      if (rec.lastCol !== col) {
+        if (col) rec.btn.style.setProperty('--node-col', col);
+        else rec.btn.style.removeProperty('--node-col');
+        rec.lastCol = col;
+      }
+      const dotTxt = n.dotText || '';
+      if (rec.lastDot !== dotTxt) {
+        rec.dotEl.textContent = dotTxt;
+        rec.lastDot = dotTxt;
+      }
+      if (rec.lastTitle !== n.title) {
+        rec.lblEl.textContent = n.title;
+        rec.lastTitle = n.title;
+      }
+      const subTxt = n.sub || '';
+      if (rec.lastSub !== subTxt) {
+        rec.subEl.textContent = subTxt;
+        rec.subEl.hidden = !subTxt;
+        rec.lastSub = subTxt;
+      }
     }
   }
 
@@ -1148,12 +1266,29 @@ export class Map3DController {
     const isCur = this._isCurrentSys();
     const viewSys = this._getViewSys();
     const inSpace = this.originMode === 'space';
+    this._ensurePreviewGlb(sel);
 
     $('map3dCardTitle').textContent = sel.name;
     $('map3dCardType').textContent = sel.sub || '';
 
+    const tagMap = {
+      planet: '3D-ПЛАНЕТА · ВРАЩЕНИЕ',
+      star: '3D-ЗВЕЗДА · СПЕКТР',
+      blackhole: '3D-СИНГУЛЯРНОСТЬ · ГОРИЗОНТ',
+      station: '3D-СТАНЦИЯ · ГОЛОСКАН',
+      airport: '3D-ПОРТ · ГОЛОСКАН',
+      venator: '3D-КРЕЙСЕР · ГОЛОСКАН',
+      ship: '3D-ИСТРЕБИТЕЛЬ · ТЕЛЕМЕТРИЯ',
+      system: sel.obj?.isBlackHoleSector ? '3D-СИНГУЛЯРНОСТЬ · ЯДРО' : '3D-ЗВЕЗДА · СЕКТОР',
+      uncharted: 'СЕКТОР НЕ ИЗВЕДАН',
+      signal: 'РАДИОСИГНАЛ · СКАНЕР',
+    };
+    const pvTag = $('map3dPreviewTag');
+    if (pvTag) pvTag.textContent = tagMap[sel.kind] || '3D-СЕНСОР';
+
     let desc = '';
     let distStr = '';
+    let lore = sel.obj?.lore || '';
     if (sel.kind === 'planet') {
       const pl = sel.obj;
       desc = pl.desc || '';
@@ -1174,7 +1309,7 @@ export class Map3DController {
         ? `ДИСТАНЦИЯ: ${formatDist(Math.max(0, len(sub(sel.pos, app.ship.pos)) - sel.obj.radius))}`
         : `${viewSys.name} · ЦЕНТРАЛЬНАЯ ЗВЕЗДА`;
     } else if (sel.kind === 'blackhole') {
-      desc = `${sel.obj.subtitle}. При приближении ближе 100 СВ.Л. ИИ перехватит управление для безопасного отворота.`;
+      desc = `${sel.obj.subtitle}. Зона предупреждения: 75 СВ.Л.; на 48 СВ.Л. ИИ перехватит управление для безопасного отворота.`;
       distStr = isCur
         ? `ДИСТАНЦИЯ: ${formatDist(len(sub(sel.pos, app.ship.pos)))}`
         : 'ГАЛАКТИЧЕСКОЕ ЯДРО · СИНГУЛЯРНОСТЬ';
@@ -1183,6 +1318,7 @@ export class Map3DController {
       distStr = isCur ? `ДИСТАНЦИЯ: ${formatDist(len(sub(sel.pos, app.ship.pos)))}` : 'КРЕЙСЕР НАБЛЮДЕНИЯ';
     } else if (sel.kind === 'uncharted') {
       desc = 'Неизведанный дальний сектор за пределами навигационной сети. Гипермаршруты и маяки отсутствуют.';
+      lore = 'Сигналы дальней разведки обрываются на границе этого рукава — ни один автоматический зонд не вернул телеметрию.';
       distStr = 'НЕИЗВЕДАНО · МАРШРУТОВ НЕТ';
     } else if (sel.kind === 'system') {
       const s = sel.obj;
@@ -1190,9 +1326,11 @@ export class Map3DController {
       desc = s.isBlackHoleSector
         ? `${s.subtitle} · Угроза: ${s.threat}. Гравитационная аномалия в центре галактики.`
         : `${s.subtitle} · Угроза: ${s.threat} · Планет: ${s.planets.length}.`;
+      lore = s.blackHole?.lore || s.star?.lore || '';
       distStr = isCurSys ? 'ТЕКУЩИЙ СЕКТОР' : `ГИПЕРМАРШРУТ · ${Math.round(len(sub(s.galaxyPos || [0, 0, 0], app.sys.galaxyPos || [0, 0, 0])) / 1000)} СВ.Л.`;
     } else if (sel.kind === 'signal') {
       desc = 'Слабый радиомаяк чёрного ящика. Сблизьтесь и активируйте импульсный сканер [V].';
+      lore = 'Бортовой самописец продолжает повторять зашифрованный пакет телеметрии каждые 11,4 секунды.';
       distStr = `ДИСТАНЦИЯ: ${formatDist(len(sub(sel.pos, app.ship.pos)))}`;
     } else {
       const st = app.getActiveShipStats();
@@ -1202,6 +1340,14 @@ export class Map3DController {
 
     $('map3dCardDesc').textContent = desc;
     $('map3dCardDist').textContent = distStr;
+    const loreEl = $('map3dCardLore');
+    if (loreEl) {
+      loreEl.textContent = lore;
+      loreEl.hidden = !lore;
+    }
+    if (this.previewRenderer) {
+      this.previewRenderer.render(sel, app, app.time);
+    }
 
     const btnCourse = $('map3dActCourse');
     const btnInspect = $('map3dActInspect');

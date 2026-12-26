@@ -136,6 +136,8 @@ export class AetherionUI {
     $('optVolume').addEventListener('es-input', (e) => app.setVolume(e.detail.value, false));
     $('optVolume').addEventListener('es-change', (e) => app.setVolume(e.detail.value, true));
     $('optCamera').addEventListener('es-change', (e) => app.setDefaultCamera(Number(e.detail.value)));
+    $('optCockpitFov')?.addEventListener('es-input', (e) => app.setCockpitFov(Number(e.detail.value), false));
+    $('optCockpitFov')?.addEventListener('es-change', (e) => app.setCockpitFov(Number(e.detail.value), true));
   }
 
   syncOverlays(screen, tacticalReturnTo) {
@@ -214,6 +216,7 @@ export class AetherionUI {
     $('optSound').checked = !muted;
     $('optVolume').value = cfg.volume;
     $('optCamera').value = String(cfg.defaultView);
+    if ($('optCockpitFov')) $('optCockpitFov').value = cfg.cockpitFov ?? 82;
     $('hudTelemetry').hidden = !cfg.telemetry;
 
     const qPreset = QUALITY_PRESETS[cfg.quality] || QUALITY_PRESETS.auto;
@@ -1060,7 +1063,11 @@ export class AetherionUI {
     } else if ((app.incomingMissileWarn || 0) > 0) {
       this.setAlert('РАКЕТНАЯ АТАКА · БОЧКА [R]');
     } else if (app.mode === 'space' && app.blackHoleWarn && app.sys.blackHole) {
-      this.setAlert('ИИ · ВЫСОКАЯ УГРОЗА ПРИТЯЖЕНИЯ — ОТДАЛИТЕСЬ');
+      this.setAlert(
+        app.blackHoleWarnStage >= 2
+          ? 'ИИ · КРИТИЧЕСКОЕ ПРИТЯЖЕНИЕ «ТЕЙИ» — АВТОРАЗВОРОТ'
+          : 'ИИ · ВЫСОКАЯ УГРОЗА ПРИТЯЖЕНИЯ — ОТДАЛИТЕСЬ',
+      );
     } else if (app.mode === 'space' && (app.solarHeat || 0) > 0.14 && app.sys.star) {
       this.setAlert(`ОПАСНОСТЬ: КОРОНА ${app.sys.star.name}`);
     } else if (app.mode === 'space' && app.starAvoiding && app.sys.star) {
@@ -1159,16 +1166,14 @@ export class AetherionUI {
       }
 
       for (const npc of app.npcs) {
-        if (!npc.alive) continue;
+        if (!npc.alive || !npc.isStoryTarget) continue;
         const rel = sub(npc.pos, app.cam.pos);
         const d = len(rel);
-        // Ultra-clean sky: only show friendly NPC markers up close (or key story targets)
-        const maxD = npc.isStoryTarget ? 28000 : 1800;
-        if (d > maxD) continue;
+        if (d > 28000) continue;
         const p = app.renderer.projectToScreen(rel, app.cam, vw, vh);
         if (p.visible && p.x > 20 && p.x < vw - 20 && p.y > 20 && p.y < vh - 20) {
           markers.push({
-            cls: npc.isStoryTarget ? 'objective' : 'ally',
+            cls: 'objective',
             x: p.x, y: p.y, label: `${npc.name} · ${formatDist(d)}`,
           });
         }
@@ -1240,7 +1245,7 @@ export class AetherionUI {
         }
       }
       for (const npc of app.npcs) {
-        if (!npc.alive) continue;
+        if (!npc.alive || !npc.isStoryTarget) continue;
         const rel = app.wrapSurfaceRel(npc.pos);
         const d = len(rel);
         if (d > 2800) continue;

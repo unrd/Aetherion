@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS = {
   telemetry: false,
   volume: 85,
   defaultView: 0,       // 0 = Chase, 1 = Cockpit, 2 = Wide
+  cockpitFov: 82,       // 60..110 deg vertical FOV in 3D cockpit view
 };
 
 // Playable Starfighter Classes (Free Mode Ship Picker!)
@@ -86,6 +87,7 @@ export function loadSettings() {
       telemetry: raw.telemetry !== undefined ? !!raw.telemetry : false,
       volume: clamp(Math.round(Number(raw.volume ?? 85) / 5) * 5, 0, 100),
       defaultView: [0, 1, 2].includes(Number(raw.defaultView)) ? Number(raw.defaultView) : 0,
+      cockpitFov: clamp(Math.round(Number(raw.cockpitFov ?? 82) / 2) * 2, 60, 110),
     };
   } catch (_) {
     return { ...DEFAULT_SETTINGS };

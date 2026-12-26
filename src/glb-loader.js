@@ -452,11 +452,41 @@ export async function loadGlbModel(gl, url, opts = {}) {
     else opaque.push(entry);
   }
 
+  // Build lightweight unit-normalized preview mesh (up to ~2400 triangles) for live 3D Map Card turntable!
+  const previewMaxTris = 2400;
+  const previewStep = Math.max(1, Math.floor(totalTris / previewMaxTris));
+  const cxAll = (bbMin[0] + bbMax[0]) * 0.5;
+  const cyAll = (bbMin[1] + bbMax[1]) * 0.5;
+  const czAll = (bbMin[2] + bbMax[2]) * 0.5;
+  const maxExt = Math.max(1e-4, Math.hypot(bbMax[0] - bbMin[0], bbMax[1] - bbMin[1], bbMax[2] - bbMin[2]) * 0.5);
+  const invExt = 1.0 / maxExt;
+  const pvList = [];
+  for (const rp of rawPrims) {
+    if (rp.mat.alphaMode === 'BLEND') continue;
+    const nTris = Math.floor(rp.indices.length / 3);
+    for (let t = 0; t < nTris; t += previewStep) {
+      const ia = rp.indices[t * 3], ib = rp.indices[t * 3 + 1], ic = rp.indices[t * 3 + 2];
+      for (const idx of [ia, ib, ic]) {
+        pvList.push(
+          (rp.pos[idx * 3] - cxAll) * invExt,
+          (rp.pos[idx * 3 + 1] - cyAll) * invExt,
+          (rp.pos[idx * 3 + 2] - czAll) * invExt,
+          rp.norm[idx * 3],
+          rp.norm[idx * 3 + 1],
+          rp.norm[idx * 3 + 2],
+        );
+      }
+      if (pvList.length >= previewMaxTris * 18) break;
+    }
+    if (pvList.length >= previewMaxTris * 18) break;
+  }
+
   return {
     opaque,
     blend,
     textures: imageTextures.filter(Boolean),
     triCount: totalTris,
+    previewVerts: new Float32Array(pvList),
   };
 }
 
@@ -519,7 +549,7 @@ export const LAZY_GLB_SPECS = {
   stationKryon: { file: 'station_kryon.glb', opts: { recenter: true, scale: 38.0 } },
   stationOuter: { file: 'station_outer.glb', opts: { recenter: true, scale: 26.0 } },
   venatorDestroyer: { file: 'venator_destroyer.glb', opts: { recenter: true, scale: 95.0 } },
-  theiaBlackHole: { file: 'theia_black_hole.glb', opts: { recenter: true, scale: 920.0 } },
+  theiaBlackHole: { file: 'theia_black_hole.glb', opts: { recenter: true, scale: 1950.0 } },
 };
 
 export async function loadLazyGlb(gl, key) {

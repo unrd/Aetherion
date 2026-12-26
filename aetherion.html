@@ -558,14 +558,27 @@
     .map3d-chip-btn:hover { border-color: var(--es-gold-bright); color: var(--es-gold-bright); background: rgba(243, 201, 91, 0.14); }
 
     .map3d-card {
-      position: absolute; right: 22px; top: 76px; width: min(330px, 86vw);
-      padding: 15px 16px; display: flex; flex-direction: column; gap: 10px;
-      background: rgba(6, 15, 24, 0.76); border: 1px solid rgba(243, 201, 91, 0.36);
-      border-left: 2px solid var(--es-gold); backdrop-filter: blur(10px);
-      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.62); pointer-events: auto;
+      position: absolute; right: 22px; top: 72px; width: min(334px, 86vw);
+      max-height: calc(100vh - 152px); overflow-y: auto;
+      padding: 13px 15px; display: flex; flex-direction: column; gap: 9px;
+      background: rgba(6, 15, 24, 0.80); border: 1px solid rgba(243, 201, 91, 0.36);
+      border-left: 2px solid var(--es-gold); backdrop-filter: blur(11px);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.66); pointer-events: auto;
     }
     .map3d-card[hidden] { display: none; }
     .map3d-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .map3d-preview-wrap {
+      position: relative; width: 100%; height: 146px; overflow: hidden;
+      border: 1px solid rgba(114, 214, 232, 0.28); background: #040912;
+      box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.72);
+    }
+    #map3dPreviewCanvas { width: 100%; height: 100%; display: block; }
+    .map3d-preview-tag {
+      position: absolute; left: 7px; bottom: 6px; padding: 2px 6px;
+      background: rgba(4, 12, 20, 0.72); border: 1px solid rgba(114, 214, 232, 0.32);
+      font-size: 8.5px; letter-spacing: 0.14em; color: var(--es-cyan); text-transform: uppercase;
+      pointer-events: none;
+    }
     #map3dCardTitle { font-size: 15px; letter-spacing: 0.12em; color: var(--es-gold-bright); text-transform: uppercase; }
     #map3dCardType { font-size: 10px; letter-spacing: 0.1em; color: var(--es-cyan); text-transform: uppercase; margin-top: 2px; }
     #map3dCardClose {
@@ -574,7 +587,13 @@
     }
     #map3dCardClose:hover { color: var(--es-gold-bright); }
     #map3dCardDist { font-size: 10px; letter-spacing: 0.12em; color: var(--es-gold); text-transform: uppercase; }
-    #map3dCardDesc { font-size: 11px; line-height: 1.48; color: var(--es-text-secondary); }
+    #map3dCardDesc { font-size: 11px; line-height: 1.44; color: var(--es-text-secondary); }
+    #map3dCardLore {
+      font-size: 10px; line-height: 1.46; color: rgba(208, 232, 245, 0.86);
+      padding: 7px 9px; background: rgba(8, 22, 34, 0.56);
+      border-left: 2px solid rgba(114, 214, 232, 0.52);
+    }
+    #map3dCardLore[hidden] { display: none; }
     .map3d-card-actions { display: flex; flex-direction: column; gap: 7px; margin-top: 2px; }
     .map3d-act-btn {
       padding: 8px 12px; width: 100%; font-family: var(--es-font-ui); font-size: 11px;
@@ -1187,8 +1206,13 @@
         </div>
         <button type="button" id="map3dCardClose" aria-label="Закрыть карточку">✕</button>
       </div>
+      <div class="map3d-preview-wrap">
+        <canvas id="map3dPreviewCanvas" width="300" height="152"></canvas>
+        <span class="map3d-preview-tag" id="map3dPreviewTag">3D-СЕНСОР</span>
+      </div>
       <div id="map3dCardDist">ДИСТАНЦИЯ: 24.0 СВ.Л.</div>
       <div id="map3dCardDesc"></div>
+      <div id="map3dCardLore" hidden></div>
       <div class="map3d-card-actions">
         <button type="button" class="map3d-act-btn" id="map3dActCourse">ПРОЛОЖИТЬ КУРС</button>
         <button type="button" class="map3d-act-btn" id="map3dActInspect">ОСМОТР ВБЛИЗИ</button>
@@ -1303,6 +1327,7 @@
             <es-option value="1" label="КАБИНА" sub="ВИД 2"></es-option>
             <es-option value="2" label="СВОБОДНЫЙ" sub="ВИД 3"></es-option>
           </es-select>
+          <es-slider id="optCockpitFov" min="60" max="110" step="2" value="82" unit="°" label="ОБЗОР КАБИНЫ (FOV)" hint="Угол обзора из кабины пилота (в полёте также [ / ] или колесо мыши)"></es-slider>
         </es-panel>
 
         <es-panel title="ЖИВАЯ ТЕЛЕМЕТРИЯ И УПРАВЛЕНИЕ" subtitle="СТАТУС РЕНДЕРА">
@@ -1319,6 +1344,7 @@
             <div class="ae-key-row"><span>ПУШКИ / РАКЕТЫ / СКАНЕР</span><span><es-keycap variant="outline">ЛКМ</es-keycap> <es-keycap variant="outline">ПКМ</es-keycap> <es-keycap>V</es-keycap></span></div>
             <div class="ae-key-row"><span>3D-КАРТА / АРХИВ / НАСТРОЙКИ</span><span><es-keycap>M</es-keycap> <es-keycap>J</es-keycap> <es-keycap>P</es-keycap></span></div>
             <div class="ae-key-row"><span>ВХОД В АТМОСФЕРУ / ОТВЕТЫ</span><span><es-keycap>F</es-keycap> <es-keycap>1–3</es-keycap></span></div>
+            <div class="ae-key-row"><span>ОБЗОР КАБИНЫ (FOV)</span><span><es-keycap>[</es-keycap> <es-keycap>]</es-keycap> <es-keycap variant="outline">КОЛЕСО</es-keycap></span></div>
           </div>
         </es-panel>
       </section>

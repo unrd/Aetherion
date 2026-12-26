@@ -1108,12 +1108,15 @@ export function buildLootCanister() {
 }
 
 // ---------------------------------------------------------------------------
-// 12. Native-Resolution Smooth 3D Volumetric Laser / Plasma Bolt (7 floats/vert)
-//     Layout: [px, py, pz, nx, ny, nz, coreFlag], extends along Z in [-1, +1]
+// 12. Native-Resolution Cinematic 3-Layer 3D Energy Blaster Bolt (7 floats/vert)
+//     Layout: [px, py, pz, nx, ny, nz, layerFlag]:
+//       0.0 = wide soft Gaussian bloom & elongated motion-blur wake
+//       0.5 = vivid mid plasma energy jacket
+//       1.0 = incandescent white-hot plasma core
 // ---------------------------------------------------------------------------
 export function buildLaserBolt3D() {
   const out = [];
-  const pushSpindle = (profile, segs, coreFlag) => {
+  const pushSpindle = (profile, segs, layerFlag) => {
     const rings = profile.map(([z, r]) => {
       const ring = [];
       for (let k = 0; k < segs; k++) {
@@ -1122,7 +1125,7 @@ export function buildLaserBolt3D() {
       }
       return ring;
     });
-    const emit = (v) => out.push(v[0], v[1], v[2], v[3], v[4], v[5], coreFlag);
+    const emit = (v) => out.push(v[0], v[1], v[2], v[3], v[4], v[5], layerFlag);
     for (let i = 0; i + 1 < rings.length; i++) {
       const r0 = rings[i], r1 = rings[i + 1];
       for (let k = 0; k < segs; k++) {
@@ -1132,13 +1135,17 @@ export function buildLaserBolt3D() {
       }
     }
   };
-  // Outer volumetric plasma sheath (coreFlag = 0)
+  // Layer 0: Wide soft atmospheric bloom & elongated motion-blur trail (layerFlag = 0.0)
   pushSpindle([
-    [-1.00, 0.02], [-0.72, 0.56], [-0.12, 1.00], [0.46, 0.96], [0.84, 0.62], [1.00, 0.02],
-  ], 10, 0.0);
-  // Inner incandescent white-hot energy core (coreFlag = 1)
+    [-1.72, 0.06], [-1.20, 1.05], [-0.45, 2.05], [0.28, 2.38], [0.78, 1.85], [1.08, 0.72], [1.18, 0.04],
+  ], 12, 0.0);
+  // Layer 1: Vivid outer plasma energy jacket (layerFlag = 0.5)
   pushSpindle([
-    [-0.86, 0.01], [-0.55, 0.34], [0.00, 0.48], [0.62, 0.45], [0.95, 0.01],
+    [-1.18, 0.02], [-0.76, 0.58], [-0.15, 0.98], [0.50, 0.95], [0.88, 0.58], [1.04, 0.02],
+  ], 10, 0.5);
+  // Layer 2: Superheated white-hot core needle (layerFlag = 1.0)
+  pushSpindle([
+    [-0.92, 0.01], [-0.52, 0.30], [0.10, 0.42], [0.68, 0.38], [0.98, 0.01],
   ], 8, 1.0);
   return new Float32Array(out);
 }

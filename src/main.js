@@ -90,7 +90,9 @@ class AetherionGame {
     this.solarHeat = 0;
     this.solarWarnCd = 0;
     this.blackHoleWarn = false;
+    this.blackHoleWarnStage = 0;
     this.blackHoleWarnCd = 0;
+    this.muzzleGlow = 0;
     this.starAvoiding = false;
     this.starAvoidDir = null;
     this.spaceFade = 0;
@@ -398,7 +400,9 @@ class AetherionGame {
     this.reentryHeat = 0;
     this.solarHeat = 0;
     this.blackHoleWarn = false;
+    this.blackHoleWarnStage = 0;
     this.blackHoleWarnCd = 0;
+    this.muzzleGlow = 0;
     this.starAvoiding = false;
     this.nearStation = false;
     this.nearStationObj = null;
@@ -489,6 +493,25 @@ class AetherionGame {
         const a = rc() * TAU;
         const rad = belt.radius * (0.2 + rc() * 0.75);
         pushCloud(belt.pos[0] + Math.cos(a) * rad, belt.pos[1] + (rc() - 0.5) * 620, belt.pos[2] + Math.sin(a) * rad, 320 + rc() * 320, rc());
+      }
+    }
+
+    // 2B. Subtle Translucent 3D Swirling Cosmic Dust Motes across Theia Black Hole Sector!
+    if (this.sys.isBlackHoleSector) {
+      const sp = this.sys.spawnPos || [0, 17500, 168000];
+      for (let i = 0; i < 30; i++) {
+        const a = (i / 30) * TAU + rc() * 0.4;
+        const distR = 450 + rc() * 3200;
+        const warmT = rc();
+        this.spaceClouds.push({
+          pos: [sp[0] + Math.cos(a) * distR, sp[1] + (rc() - 0.5) * 1400, sp[2] + Math.sin(a) * distR],
+          radius: 260 + rc() * 340,
+          col: [mix(0.18, 0.34, warmT), mix(0.10, 0.21, warmT), mix(0.03, 0.08, warmT)],
+          seed: rc() * 200,
+          isBhDust: true,
+          swirlSpd: 26 + rc() * 44,
+          inwardSpd: 14 + rc() * 28,
+        });
       }
     }
 
@@ -980,6 +1003,18 @@ class AetherionGame {
     if (this.screen !== 'flight') this._renderCurrent();
   }
 
+  setCockpitFov(val, persist = true) {
+    const fov = clamp(Math.round(Number(val) || 82), 60, 110);
+    this.settings.cockpitFov = fov;
+    if (persist) saveSettings(this.settings);
+    this.ui.syncSettingsUI(this.settings, this.audio.muted);
+    if (this.screen === 'flight' && this.cameraMode === 1) {
+      this.ui.showToast(`ОБЗОР КАБИНЫ (FOV): ${fov}°`, 1.4);
+    } else if (this.screen !== 'flight') {
+      this._renderCurrent();
+    }
+  }
+
   resetSettings() {
     this.settings = { ...DEFAULT_SETTINGS };
     saveSettings(this.settings);
@@ -1158,9 +1193,17 @@ class AetherionGame {
     });
 
     appEl.addEventListener('wheel', (e) => {
-      if (this.screen !== 'flight' || this.mode !== 'space' || !this.ship.cruiseOn || this.entryState !== 'none') return;
-      e.preventDefault();
-      this.cruiseCam.targetDist = clamp(this.cruiseCam.targetDist + clamp(e.deltaY * 0.015, -3.5, 3.5), 10.5, 34.0);
+      if (this.screen !== 'flight' || this.entryState !== 'none') return;
+      if (this.mode === 'space' && this.ship.cruiseOn) {
+        e.preventDefault();
+        this.cruiseCam.targetDist = clamp(this.cruiseCam.targetDist + clamp(e.deltaY * 0.015, -3.5, 3.5), 10.5, 34.0);
+        return;
+      }
+      if (this.cameraMode === 1 && !isUi(e)) {
+        e.preventDefault();
+        const delta = e.deltaY > 0 ? 4 : -4;
+        this.setCockpitFov((this.settings.cockpitFov ?? 82) + delta, true);
+      }
     }, { passive: false });
 
     appEl.addEventListener('mousedown', (e) => {
@@ -1335,7 +1378,13 @@ class AetherionGame {
       else if (k === 'Digit1') this.cycleCamera(0);
       else if (k === 'Digit2') this.cycleCamera(1);
       else if (k === 'Digit3') this.cycleCamera(2);
-      else if (k === 'KeyR') {
+      else if (k === 'BracketLeft' && this.cameraMode === 1) {
+        e.preventDefault();
+        this.setCockpitFov((this.settings.cockpitFov ?? 82) - 4, true);
+      } else if (k === 'BracketRight' && this.cameraMode === 1) {
+        e.preventDefault();
+        this.setCockpitFov((this.settings.cockpitFov ?? 82) + 4, true);
+      } else if (k === 'KeyR') {
         if (this.ship.rollTimer >= 0.85) {
           this.ship.rollTimer = 0;
           this.ship.rollDir = this.mouseAim[0] < 0 ? -1 : 1;
@@ -2285,53 +2334,88 @@ class AetherionGame {
   }
 
   // -------------------------------------------------------------------------
-  // Supermassive Black Hole Gravity Well AI Safety (< 100 СВ.Л. Auto-Turnback!)
+  // Supermassive Black Hole 2-Stage Gravity Well (75 СВ.Л. Warning / 48 СВ.Л. AI Auto-Turnback!)
+  // + Live 3D Swirling Cosmic Dust Drift toward the Event Horizon
   // -------------------------------------------------------------------------
   _stepBlackHoleGravity(dt) {
     const bh = this.sys.blackHole;
     if (this.mode !== 'space' || !bh || !this.shipAlive || this.warping) {
       this.blackHoleWarn = false;
+      this.blackHoleWarnStage = 0;
       return;
     }
+
+    // Gently swirl & pull translucent 3D cosmic dust wisps inward around the player in Theia!
     const sh = this.ship;
+    for (const cl of this.spaceClouds) {
+      if (!cl.isBhDust) continue;
+      const toBh = sub(bh.pos, cl.pos);
+      const dBh = len(toBh);
+      if (dBh > 100) {
+        const inDir = mul(toBh, 1 / dBh);
+        const tang = unit([-inDir[2], 0.06, inDir[0]]);
+        cl.pos = add(cl.pos, add(mul(tang, (cl.swirlSpd || 36) * dt), mul(inDir, (cl.inwardSpd || 20) * dt)));
+      }
+      if (len(sub(cl.pos, sh.pos)) > 4600) {
+        const a = Math.random() * TAU;
+        const rOff = 750 + Math.random() * 3000;
+        cl.pos = [sh.pos[0] + Math.cos(a) * rOff, sh.pos[1] + (Math.random() - 0.5) * 1400, sh.pos[2] + Math.sin(a) * rOff];
+      }
+    }
+
     const fromBh = sub(sh.pos, bh.pos);
     const dist = len(fromBh);
-    const limit = bh.dangerRadius || 100000; // 100.0 СВ.Л.
+    const warnR = bh.warnRadius || 75000;   // 75.0 СВ.Л. — feel the eerie void & gravity pull!
+    const turnR = bh.dangerRadius || 48000; // 48.0 СВ.Л. — smooth AI auto-turnback!
+    const outDir = dist > 1 ? unit(fromBh) : [0, 0, 1];
 
-    if (dist < limit) {
-      const wasWarn = this.blackHoleWarn;
+    if (dist < turnR) {
+      const prevStage = this.blackHoleWarnStage;
       this.blackHoleWarn = true;
-      const outDir = dist > 1 ? unit(fromBh) : [0, 0, 1];
-      if (!wasWarn) {
+      this.blackHoleWarnStage = 2;
+      if (prevStage < 2) {
         this.audio.playAgcasWarn();
-        this.ui.showToast('ИИ: ВЫСОКАЯ УГРОЗА ПРИТЯЖЕНИЯ · АВТОРАЗВОРОТ ОТ «ТЕЙИ»', 3.4);
+        this.ui.showToast('ИИ: КРИТИЧЕСКОЕ ПРИТЯЖЕНИЕ «ТЕЙИ» · АВТОРАЗВОРОТ', 3.4);
       }
       this.blackHoleWarnCd = Math.max(0, this.blackHoleWarnCd - dt);
       if (this.blackHoleWarnCd <= 0) {
-        this.blackHoleWarnCd = 3.4;
+        this.blackHoleWarnCd = 3.2;
         this.audio.playAgcasWarn();
       }
-      if (sh.cruiseOn && dot(sh.flightBasis[2], outDir) < 0.2) {
+      if (sh.cruiseOn && dot(sh.flightBasis[2], outDir) < 0.25) {
         sh.cruiseOn = false;
         this.cruiseTarget = null;
       }
-      // Smoothly auto-turn ship nose away from the Black Hole & gently accelerate back to safe zone!
+      // Smoothly auto-turn ship nose away from the Event Horizon & carry ship safely back out!
       const safeUp = Math.abs(dot(outDir, Y_AXIS)) > 0.92 ? X_AXIS : Y_AXIS;
       const goalQ = basisToQ(lookBasis(outDir, safeUp));
-      const depthFactor = clamp((limit - dist) / 14000, 0.25, 1.0);
-      sh.q = qSlerp(sh.q, goalQ, 1 - Math.exp(-(2.1 + depthFactor * 2.4) * dt));
-      sh.throttle = Math.max(sh.throttle, 0.65);
-      const pushV = mul(outDir, 185 + depthFactor * 160);
+      const depthFactor = clamp((turnR - dist) / 10000, 0.25, 1.0);
+      sh.q = qSlerp(sh.q, goalQ, 1 - Math.exp(-(2.2 + depthFactor * 2.5) * dt));
+      sh.throttle = Math.max(sh.throttle, 0.68);
+      const pushV = mul(outDir, 195 + depthFactor * 165);
       sh.vel = [
-        damp(sh.vel[0], pushV[0], 1.6, dt),
-        damp(sh.vel[1], pushV[1], 1.6, dt),
-        damp(sh.vel[2], pushV[2], 1.6, dt),
+        damp(sh.vel[0], pushV[0], 1.7, dt),
+        damp(sh.vel[1], pushV[1], 1.7, dt),
+        damp(sh.vel[2], pushV[2], 1.7, dt),
       ];
-      if (dist < limit - 12000) {
-        sh.pos = add(bh.pos, mul(outDir, limit - 12000));
+      if (dist < turnR - 8000) {
+        sh.pos = add(bh.pos, mul(outDir, turnR - 8000));
       }
-    } else if (dist > limit + 2400) {
+    } else if (dist < warnR) {
+      const prevStage = this.blackHoleWarnStage;
+      this.blackHoleWarn = true;
+      this.blackHoleWarnStage = 1;
+      if (prevStage === 0) {
+        this.audio.playAgcasWarn();
+        this.ui.showToast('ИИ: ЗОНА ПРИТЯЖЕНИЯ «ТЕЙИ» · ВЫСОКАЯ УГРОЗА', 3.2);
+      }
+      // Palpable inward tidal pull toward the Event Horizon while player still retains full control!
+      const pullFrac = clamp((warnR - dist) / Math.max(1, warnR - turnR), 0, 1);
+      const pullSpd = 18 + pullFrac * 56;
+      sh.pos = add(sh.pos, mul(outDir, -pullSpd * dt));
+    } else if (dist > warnR + 2400) {
       this.blackHoleWarn = false;
+      this.blackHoleWarnStage = 0;
     }
   }
 
@@ -3085,6 +3169,82 @@ class AetherionGame {
     }
   }
 
+  _spawnBlasterImpact(pos, kind = 'ground') {
+    if (kind === 'water') {
+      // Water splash droplets + compact expanding water ripple ring!
+      this._spawnSurfaceBlast(pos, true, false);
+      for (let i = 0; i < 6; i++) {
+        const a = Math.random() * TAU;
+        const spd = 6 + Math.random() * 14;
+        this._puff(
+          PT.SPRAY,
+          [pos[0] + Math.cos(a) * 1.4, pos[1] + 0.5, pos[2] + Math.sin(a) * 1.4],
+          1.4 + Math.random() * 1.5,
+          [Math.cos(a) * spd, 12 + Math.random() * 16, Math.sin(a) * spd],
+          3.0,
+          0.55 + Math.random() * 0.35,
+          28,
+        );
+      }
+    } else if (kind === 'metal') {
+      // Metallic ricochet plasma sparks + brief hot core flash on station/ship hull!
+      this._puff(PT.RING, pos, 2.2, [0, 0, 0], 18, 0.24);
+      this._puff(PT.FIRE, pos, 2.2, [0, 0, 0], 5.5, 0.22);
+      for (let i = 0; i < 8; i++) {
+        const a = Math.random() * TAU;
+        const el = (Math.random() - 0.5) * 2.2;
+        const spd = 22 + Math.random() * 44;
+        this._puff(
+          PT.SPARK,
+          pos,
+          0.7 + Math.random() * 0.7,
+          [Math.cos(a) * Math.cos(el) * spd, Math.sin(el) * spd, Math.sin(a) * Math.cos(el) * spd],
+          0,
+          0.32 + Math.random() * 0.34,
+          0,
+        );
+      }
+    } else {
+      // Terrain / rock / tree impact: micro fire burst + flying sparks + dust plume + ground flash ring!
+      this._spawnSurfaceBlast(pos, false, false);
+      for (let i = 0; i < 2; i++) {
+        this._puff(
+          PT.FIRE,
+          [pos[0] + (Math.random() - 0.5) * 1.8, pos[1] + 0.8, pos[2] + (Math.random() - 0.5) * 1.8],
+          2.0 + Math.random() * 1.6,
+          [(Math.random() - 0.5) * 10, 6 + Math.random() * 9, (Math.random() - 0.5) * 10],
+          5.0,
+          0.30 + Math.random() * 0.22,
+        );
+      }
+      for (let i = 0; i < 6; i++) {
+        const a = Math.random() * TAU;
+        const spd = 14 + Math.random() * 28;
+        this._puff(
+          PT.SPARK,
+          pos,
+          0.65 + Math.random() * 0.65,
+          [Math.cos(a) * spd, 12 + Math.random() * 20, Math.sin(a) * spd],
+          0,
+          0.38 + Math.random() * 0.34,
+          30,
+        );
+      }
+      for (let i = 0; i < 2; i++) {
+        const a = Math.random() * TAU;
+        this._puff(
+          PT.SOOT,
+          [pos[0] + Math.cos(a) * 1.6, pos[1] + 1.0, pos[2] + Math.sin(a) * 1.6],
+          2.4 + Math.random() * 1.8,
+          [Math.cos(a) * 6, 4 + Math.random() * 6, Math.sin(a) * 6],
+          4.2,
+          0.75 + Math.random() * 0.45,
+        );
+      }
+    }
+    this.audio.playHit();
+  }
+
   _firePrimary() {
     const sh = this.ship;
     if (sh.overheated || sh.fireCd > 0 || !this.shipAlive) return;
@@ -3095,15 +3255,22 @@ class AetherionGame {
       sh.overheated = true;
       this.ui.showToast('ПЕРЕГРЕВ ОРУДИЙ!', 1.2);
     }
+    this.muzzleGlow = 1.0;
     const fwd = sh.basis[2];
-    const boltVel = add(sh.vel, mul(fwd, 760));
+    const boltVel = add(sh.vel, mul(fwd, 780));
     const muzzles = stats.muzzles || [[-2.15, -0.18, 3.6], [2.15, -0.18, 3.6]];
+    const zLead = this.cameraMode === 1 ? 1.8 : 0.4;
     for (const mOff of muzzles) {
-      const muzzle = add(sh.pos, rotateMat3(sh.basis, mOff));
+      const muzzle = add(sh.pos, rotateMat3(sh.basis, [mOff[0], mOff[1], mOff[2] + zLead]));
       this.projectiles.push({
         alive: true, fromPlayer: true, faction: 'player',
-        pos: muzzle, vel: boltVel, damage: stats.damage, life: 1.85,
+        pos: muzzle, spawnPos: [...muzzle], dist: 0,
+        vel: boltVel, damage: stats.damage, life: 1.85,
       });
+      // Crisp brief muzzle flash outside wings (never clipped into cockpit!)
+      if (this.cameraMode !== 1) {
+        this._puff(PT.FIRE, muzzle, 1.35, add(sh.vel, mul(fwd, 32)), 2.2, 0.085);
+      }
     }
     this.audio.playLaser();
   }
@@ -3678,6 +3845,7 @@ class AetherionGame {
     this.sectorBannerTimer = Math.max(0, this.sectorBannerTimer - dt);
 
     this.swarmGlitch = damp(this.swarmGlitch, 0, 2.2, dt);
+    this.muzzleGlow = damp(this.muzzleGlow, 0, 15.0, dt);
     this.scanCd = Math.max(0, this.scanCd - dt);
 
     // Auto-rearming Dusk-Sim missile rails!
@@ -4141,15 +4309,20 @@ class AetherionGame {
       }
     }
 
-    // Plasma Cannon Projectiles
+    // Plasma Cannon Projectiles (with full Terrain, Water, Station, Venator & Freighter impact physics!)
+    const spaceStations = this.mode === 'space'
+      ? [...(this.sys.station ? [this.sys.station] : []), ...(this.sys.extraStations || [])]
+      : [];
     for (const pr of this.projectiles) {
       if (!pr.alive) continue;
       pr.life -= dt;
       if (pr.life <= 0) { pr.alive = false; continue; }
+      const prevPos = pr.pos;
       pr.pos = add(pr.pos, mul(pr.vel, dt));
+      pr.dist = (pr.dist || 0) + len(sub(pr.pos, prevPos));
 
+      let hit = false;
       if (pr.fromPlayer || pr.faction === 'ally') {
-        let hit = false;
         if (this.mode === 'space' && this.boss?.alive) {
           const bHit = this._hitTestBoss(pr.pos, 4);
           if (bHit.hit) {
@@ -4164,7 +4337,11 @@ class AetherionGame {
           for (const dr of this.drones) {
             if (!dr.alive) continue;
             if (len(sub(pr.pos, dr.pos)) < 10.5) {
-              pr.alive = false; this._damageEnemy(dr, pr.damage, pr.fromPlayer); hit = true; break;
+              pr.alive = false;
+              this._spawnBlasterImpact(pr.pos, 'metal');
+              this._damageEnemy(dr, pr.damage, pr.fromPlayer);
+              hit = true;
+              break;
             }
           }
         }
@@ -4172,8 +4349,11 @@ class AetherionGame {
           for (const a of this.asteroids) {
             if (!a.alive) continue;
             if (len(sub(pr.pos, a.pos)) < a.radius + 4) {
-              pr.alive = false; a.hp -= pr.damage; this.audio.playHit();
+              pr.alive = false;
+              a.hp -= pr.damage;
+              this._spawnBlasterImpact(pr.pos, 'metal');
               if (a.hp <= 0) { a.alive = false; this._spawnDuskExplosion(a.pos, true); }
+              hit = true;
               break;
             }
           }
@@ -4181,6 +4361,63 @@ class AetherionGame {
       } else if (len(sub(pr.pos, sh.pos)) < 6.8) {
         pr.alive = false;
         this._damagePlayer(pr.damage);
+        hit = true;
+      }
+
+      // World solid impact physics (terrain/rocks/trees, water/storm ocean, stations, Venator, freighters!)
+      if (!hit && this.mode === 'surface') {
+        if (this.airPort && len(sub(pr.pos, this.airPort.pos)) < 118) {
+          pr.alive = false;
+          this._spawnBlasterImpact(pr.pos, 'metal');
+          hit = true;
+        } else if (this.planetData && this.activePlanet?.hasSolidGround !== false) {
+          const samples = [lerp3(prevPos, pr.pos, 0.5), pr.pos];
+          for (const pt of samples) {
+            const rawG = sampleHeightmap(this.planetData.cpuH16, pt[0], pt[2]);
+            const gh = Math.max(0, rawG);
+            const wh = this.activePlanet?.biome === 'storm'
+              ? this.sampleOceanWaveY(pt[0], pt[2], this.time)
+              : (rawG <= 0.15 ? 0 : -999);
+            const impactH = Math.max(gh, wh);
+            if (pt[1] <= impactH + 1.4) {
+              const hitWater = (this.activePlanet?.biome !== 'volcanic') && (wh >= gh || rawG <= 0.15);
+              pr.alive = false;
+              this._spawnBlasterImpact([pt[0], impactH + 0.8, pt[2]], hitWater ? 'water' : 'ground');
+              hit = true;
+              break;
+            }
+          }
+        }
+      } else if (!hit && this.mode === 'space') {
+        for (const stObj of spaceStations) {
+          const dx = pr.pos[0] - stObj.pos[0];
+          const dy = pr.pos[1] - stObj.pos[1];
+          const dz = pr.pos[2] - stObj.pos[2];
+          const rLim = stObj.useGangutHub ? 158 : 176;
+          const hLim = stObj.useGangutHub ? 182 : 226;
+          if (Math.hypot(dx, dz) < rLim && Math.abs(dy) < hLim) {
+            pr.alive = false;
+            this._spawnBlasterImpact(pr.pos, 'metal');
+            hit = true;
+            break;
+          }
+        }
+        if (!hit && this.sys.venator && len(sub(pr.pos, this.sys.venator.pos)) < 360) {
+          pr.alive = false;
+          this._spawnBlasterImpact(pr.pos, 'metal');
+          hit = true;
+        }
+        if (!hit) {
+          for (const npc of this.npcs) {
+            if (!npc.alive || npc.kind !== 'freighter') continue;
+            if (len(sub(pr.pos, npc.pos)) < 52) {
+              pr.alive = false;
+              this._spawnBlasterImpact(pr.pos, 'metal');
+              hit = true;
+              break;
+            }
+          }
+        }
       }
     }
 
@@ -4337,7 +4574,8 @@ class AetherionGame {
       return;
     }
 
-    const shakeAmp = this.reentryHeat * 0.34 + this.solarHeat * 0.30 + this.warpCharge * 0.22 + (this.exitAscentProgress || 0) * 0.16;
+    const bhTremor = this.blackHoleWarnStage === 2 ? 0.24 : (this.blackHoleWarnStage === 1 ? 0.08 : 0);
+    const shakeAmp = this.reentryHeat * 0.34 + this.solarHeat * 0.30 + this.warpCharge * 0.22 + (this.exitAscentProgress || 0) * 0.16 + bhTremor;
     const shake = shakeAmp > 0.01
       ? [Math.sin(this.time * 47.0) * shakeAmp, Math.cos(this.time * 53.0) * shakeAmp, Math.sin(this.time * 39.0) * shakeAmp * 0.5]
       : [0, 0, 0];
@@ -4380,9 +4618,12 @@ class AetherionGame {
     this.cruiseCam.dist = damp(this.cruiseCam.dist, this.cruiseCam.targetDist, 7.5, dt);
 
     if (this.cameraMode === 1) {
-      this.cam.pos = add(add(sh.pos, rotateMat3(sh.basis, [0, 0.78, 1.55])), mul(shake, 0.20));
+      const fovDeg = clamp(this.settings.cockpitFov ?? 82, 60, 110);
+      const fovFocal = 0.5 / Math.tan((fovDeg * 0.5) * (Math.PI / 180));
+      const seatZ = 1.55 - (fovDeg - 82) * 0.0045;
+      this.cam.pos = add(add(sh.pos, rotateMat3(sh.basis, [0, 0.78, seatZ])), mul(shake, 0.20));
       this.cam.basis = sh.basis;
-      this.cam.focal = damp(this.cam.focal, 0.76 + this.warpCharge * 0.14, 7.0, dt);
+      this.cam.focal = damp(this.cam.focal, fovFocal + this.warpCharge * 0.14, 10.0, dt);
       this.cam.cy = damp(this.cam.cy, 0.48, 7.0, dt);
       this.cam.showShip = false;
       this.cam.isCockpit = true;
@@ -4458,6 +4699,7 @@ class AetherionGame {
       cockpitSway: this.cockpitSway,
       cockpitStick: this.cockpitStick,
       cockpitThrottle: clamp(this.ship.throttle + this.ship.boost * 0.25, 0, 1),
+      muzzleGlow: this.muzzleGlow,
       skyPlanets: this.mode === 'surface' ? this.getAlignedSkyPlanets() : [],
       surfaceBlasts: this.mode === 'surface' ? this.surfaceBlasts : [],
       drones: this.drones, npcs: this.npcs, ambientTraffic: this.ambientTraffic, boss: this.boss,

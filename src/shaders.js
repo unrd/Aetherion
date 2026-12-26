@@ -169,6 +169,7 @@ uniform vec3 uStarCore;
 uniform vec3 uStarCol;
 uniform vec3 uStarCorona;
 uniform float uSolarHeat; // 0..1 when approaching lethal solar corona!
+uniform float uMapMode;   // 1.0 in 3D Map [M]: dims star halo 3x & star glow 1.5x!
 uniform float uBlackHoleMode;   // 1.0 ONLY in Theia Black Hole sector (amber-gold cosmos!)
 uniform vec4 uBlackHoleSphere;  // xyz = cam-rel pos, w = visual radius (0 when none)
 
@@ -302,10 +303,35 @@ vec3 renderSpaceBackdrop(vec3 r, float d) {
   bg += cubeStarDust(faceId, suv + vec2(0.37, 0.19), 40.0, 0.87, bandBoost * 0.75) * 0.74 * starTint;
   bg += cubeTwinkleCross(faceId, suv + vec2(0.11, 0.63), 19.0, 0.922, d) * starTint;
 
-  // Subtle far ambient glow in the direction of the central star (suppressed in Black Hole sector so Event Horizon stays razor-crisp!)
+  // Subtle far ambient glow in the direction of the central star (suppressed in Black Hole sector; 1.5x softer in Map [M]!)
   if (uBlackHoleMode < 0.5) {
     float sDot = sat(dot(r, uSunDir));
-    bg += uStarCorona * shelf(pow(sDot, 12.0) * 0.34, 5.0, d) * 0.42;
+    float mapGlowMul = mix(1.0, 0.667, uMapMode);
+    bg += uStarCorona * shelf(pow(sDot, 12.0) * 0.34, 5.0, d) * 0.42 * mapGlowMul;
+  } else if (uBlackHoleSphere.w > 1.0) {
+    // System-wide animated swirling cosmic dust & wind streams (2%-10% translucency) spiraling toward the Black Hole!
+    vec3 bhDir = normalize(uBlackHoleSphere.xyz);
+    vec3 bhUpRef = abs(bhDir.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 bhR = normalize(cross(bhUpRef, bhDir));
+    vec3 bhU = cross(bhDir, bhR);
+    float bx = dot(r, bhR);
+    float by = dot(r, bhU);
+    float bz = dot(r, bhDir);
+    float ang = atan(by, bx);
+    float polar = acos(clamp(bz, -1.0, 1.0)); // 0 right at Black Hole, PI opposite
+    // Logarithmic inward-spiraling wind streamlines across the whole sky!
+    float logP = log(max(0.055, polar));
+    float spA = ang * 3.0 - logP * 3.6 - uTime * 0.24;
+    float spB = ang * 6.0 - logP * 6.2 - uTime * 0.38;
+    float w1 = fbm3(vec3(cos(spA) * 1.4, sin(spA) * 1.4, logP * 2.2 + uTime * 0.16));
+    float w2 = fbm3(vec3(cos(spB) * 2.2 + 4.3, sin(spB) * 2.2 - 1.9, logP * 3.8 + uTime * 0.28));
+    float windStreaks = smoothstep(0.36, 0.84, w1 * 0.60 + w2 * 0.48);
+    float fineFilaments = smoothstep(0.54, 0.92, 0.5 + 0.5 * sin(spA * 2.0 + w2 * 4.2)) * smoothstep(0.30, 0.80, w2);
+    // Subtle 2%..10% translucent amber-gold & dusty sepia wind veil stronger closer to the singularity
+    float prox = mix(0.28, 1.0, smoothstep(2.6, 0.22, polar));
+    float dustOpacity = (0.022 + 0.068 * windStreaks + 0.032 * fineFilaments) * prox;
+    vec3 dustCol = mix(vec3(0.88, 0.54, 0.20), vec3(1.00, 0.84, 0.46), fineFilaments);
+    bg = mix(bg, bg + dustCol * 0.85, clamp(dustOpacity, 0.0, 0.11));
   }
   return bg;
 }
@@ -421,21 +447,21 @@ void main() {
         hitAny = true;
       }
     }
-    // Volumetric solar corona glow surrounding the physical star
+    // Volumetric solar corona glow surrounding the physical star (3x softer halo & 1.5x softer glow in 3D Map [M]!)
     float sOff = length(starC - r * starAlong);
-    float coronaR = starR * 2.45;
+    float coronaR = starR * mix(2.45, 1.68, uMapMode);
     if (sOff < coronaR) {
       float cr = sat(1.0 - max(0.0, sOff - starR * 0.92) / (coronaR - starR * 0.92));
       float prom = fbm3(normalize(r * starAlong - starC) * 4.5 + vec3(uTime * 0.22, -uTime * 0.14, 0.0));
-      float glow = pow(cr, 2.1) * (0.72 + 0.52 * prom);
+      float glow = pow(cr, 2.1) * (0.72 + 0.52 * prom) * mix(1.0, 0.333, uMapMode);
       bg += mix(uStarCorona, uStarCol, sat(cr * 1.2)) * shelf(glow * 1.15, 7.0, d);
       if (hitAny && bestT == starT) {
-        planetCol += uStarCol * shelf(pow(cr, 3.0) * 0.25, 4.0, d);
+        planetCol += uStarCol * shelf(pow(cr, 3.0) * 0.25 * mix(1.0, 0.667, uMapMode), 4.0, d);
       }
     }
   }
 
-  // 0B. Supermassive Black Hole Radiant Gravitational Lensing Halo & Shimmering Gradient Aura!
+  // 0B. Supermassive Black Hole Colossal Gravitational Lensing Halo & Event Horizon Shadow Void!
   if (uBlackHoleSphere.w > 1.0) {
     vec3 bhC = uBlackHoleSphere.xyz;
     float bhR = uBlackHoleSphere.w;
@@ -443,27 +469,28 @@ void main() {
     if (bhAlong > 0.0) {
       vec3 perpV = r * bhAlong - bhC;
       float bhOff = length(perpV);
-      float auraR = bhR * 3.9;
+      float auraR = bhR * 3.6;
       if (bhOff < auraR) {
         float rn = bhOff / bhR;
         vec3 pDir = normalize(perpV + vec3(1e-4, 0.0, 0.0));
         float ang = atan(pDir.y, pDir.x);
         float swirl = fbm3(pDir * 3.4 + vec3(uTime * 0.16, -uTime * 0.12, uTime * 0.10));
         float shimmer = 0.5 + 0.5 * sin(ang * 4.0 - uTime * 1.35 + rn * 2.6 + swirl * 3.0);
-        // Velvety iridescent gold -> molten amber -> copper -> violet-crimson lensing halo (NO white blowout!)
-        vec3 colInner = vec3(1.00, 0.82, 0.38);
-        vec3 colMid = mix(vec3(0.96, 0.46, 0.10), vec3(1.00, 0.68, 0.20), shimmer);
+        // Velvety iridescent gold -> molten amber -> copper -> violet-crimson lensing halo surrounding pitch-black center!
+        vec3 colInner = vec3(1.00, 0.86, 0.44);
+        vec3 colMid = mix(vec3(0.96, 0.44, 0.08), vec3(1.00, 0.68, 0.20), shimmer);
         vec3 colOuter = mix(vec3(0.56, 0.16, 0.08), vec3(0.46, 0.16, 0.36), 0.5 + 0.5 * cos(ang * 2.0 + uTime * 0.55));
-        // Ring peaks outside the event horizon shadow (rn ~ 0.62) and melts gently outward
-        float einsteinRing = exp(-pow((rn - 0.64) * 5.0, 2.0)) * (0.72 + 0.34 * shimmer);
-        float diskHalo = exp(-max(0.0, rn - 0.58) * 1.45) * smoothstep(0.32, 0.58, rn) * (0.45 + 0.42 * swirl);
-        float outerMist = pow(sat(1.0 - rn / 3.9), 2.3) * smoothstep(0.30, 0.72, rn) * (0.36 + 0.40 * swirl);
-        float arc = exp(-pow((rn - 1.42) * 5.8, 2.0)) * (0.35 + 0.65 * shimmer) * (0.5 + 0.5 * sin(ang * 2.0 - uTime * 0.85));
-        vec3 bhGlow = colInner * shelf(einsteinRing * 0.82, 7.0, d) * 0.62
-                    + colMid * shelf(diskHalo * 0.76, 7.0, d) * 0.54
-                    + colOuter * shelf(outerMist * 0.58, 6.0, d) * 0.46
-                    + vec3(1.0, 0.72, 0.30) * shelf(arc * 0.56, 5.0, d) * 0.38;
-        bg = bg * (1.0 - smoothstep(0.56, 0.28, rn) * 0.94) + bhGlow;
+        float einsteinRing = exp(-pow((rn - 0.56) * 6.2, 2.0)) * (0.78 + 0.36 * shimmer);
+        float diskHalo = exp(-max(0.0, rn - 0.52) * 1.48) * smoothstep(0.28, 0.52, rn) * (0.46 + 0.44 * swirl);
+        float outerMist = pow(sat(1.0 - rn / 3.6), 2.2) * smoothstep(0.28, 0.72, rn) * (0.34 + 0.40 * swirl);
+        float arc = exp(-pow((rn - 1.32) * 5.8, 2.0)) * (0.35 + 0.65 * shimmer) * (0.5 + 0.5 * sin(ang * 2.0 - uTime * 0.85));
+        vec3 bhGlow = colInner * shelf(einsteinRing * 0.88, 7.0, d) * 0.68
+                    + colMid * shelf(diskHalo * 0.76, 7.0, d) * 0.52
+                    + colOuter * shelf(outerMist * 0.56, 6.0, d) * 0.44
+                    + vec3(1.0, 0.72, 0.30) * shelf(arc * 0.52, 5.0, d) * 0.36;
+        // Deep event-horizon gravitational shadow swallowing ALL bright nebula behind the core!
+        float voidSwallow = smoothstep(0.52, 0.25, rn);
+        bg = bg * (1.0 - voidSwallow * 0.995) + bhGlow * (1.0 - smoothstep(0.32, 0.20, rn));
       }
     }
   }
@@ -2186,6 +2213,7 @@ void main() {
 `;
 
 export const GLB_FS = `
+uniform vec3 uObjRelPos;
 uniform sampler2D uBaseTex;
 uniform sampler2D uEmissiveTex;
 uniform float uHasBaseTex;
@@ -2198,6 +2226,8 @@ uniform float uAlphaMode;    // 0=OPAQUE, 1=MASK, 2=BLEND
 uniform float uUseTag;       // 1 for player fighter (1px Scrapjaw silhouette outline!)
 uniform float uIsCockpit;    // 1 for 3D interior cockpit (adds canopy glass realism + instrument fill!)
 uniform float uHangarMode;   // 1 for 3D Station Hangar bay interior lighting!
+uniform float uStationFill;  // 1 for orbital stations/Venator (rich hull/window illumination!)
+uniform float uMuzzleGlow;   // 0..1 blaster muzzle flash bounce on cockpit interior & glass!
 uniform float uStormRain;    // 0..1 animated rain streaks on canopy glass on Tempest!
 uniform float uReentryHeat;
 uniform vec3 uFogColor;
@@ -2226,23 +2256,37 @@ void main() {
     if (uBlackHoleObj > 0.5 || (uIsCockpit < 0.5 && (uHasEmissiveTex > 0.5 || length(uEmissiveFactor) > 0.04))) {
       vec3 emTex = uHasEmissiveTex > 0.5 ? texture(uEmissiveTex, vUv).rgb : vec3(1.0);
       if (uBlackHoleObj > 0.5) {
-        // Interstellar-grade swirling luminous golden-amber accretion disk (smoothly blends all 28 GLB disk shells!)
+        // Colossal Interstellar Gargantua 28-shell swirling luminous accretion disk!
+        // Compute exact sightline impact parameter bRay from Black Hole center uObjRelPos:
+        // guarantees the central pitch-black Event Horizon void (R ~ 9,711m) stays 100% sharp & jet-black!
+        vec3 rayD = normalize(vRelPos);
+        float tClosest = dot(uObjRelPos, rayD);
+        float bRay = length(uObjRelPos - rayD * tClosest);
+        float voidCut = smoothstep(9400.0, 11300.0, bRay);
+        // Optional whisper-thin equatorial plasma streak across the front of the void (only 16% max opacity!)
+        float eqStreak = exp(-abs(vLocalPos.y) / 1400.0) * smoothstep(10500.0, 16000.0, length(vLocalPos.xz)) * 0.16;
+        float holeMask = max(voidCut, eqStreak * step(0.0, dot(vRelPos - uObjRelPos, -rayD)));
+        if (holeMask < 0.02) discard;
+
         float radDist = length(vLocalPos.xz);
-        float radNorm = clamp((radDist - 4200.0) / 16500.0, 0.0, 1.0);
+        float radNorm = clamp((radDist - 10200.0) / 31800.0, 0.0, 1.0);
         float ang = atan(vLocalPos.z, vLocalPos.x);
-        float spiral = ang * 3.0 - uTime * 1.15 + radNorm * 9.5;
-        vec3 nPos = vec3(cos(ang) * (1.8 + radNorm * 3.4), sin(ang) * (1.8 + radNorm * 3.4), radNorm * 4.5 - uTime * 0.25);
-        float turb = fbm3(nPos * 1.45) * 0.65 + (0.5 + 0.5 * sin(spiral)) * 0.35;
-        float texBoost = 0.48 + 0.52 * max(emTex.r, max(emTex.g, emTex.b));
-        float heat = sat((1.0 - radNorm * 0.82) * (0.62 + 0.55 * turb) * texBoost);
-        vec3 outerEdge = vec3(0.62, 0.14, 0.04);
-        vec3 midAmber = vec3(1.00, 0.52, 0.10);
-        vec3 hotGold = vec3(1.00, 0.92, 0.64);
-        vec3 col = mix(outerEdge, midAmber, sat(heat * 1.35));
-        col = mix(col, hotGold, sat((heat - 0.52) * 2.1));
-        float edgeFade = smoothstep(1.0, 0.68, radNorm) * smoothstep(0.0, 0.12, radNorm);
-        float a = clamp((0.18 + 0.42 * heat) * edgeFade, 0.0, 0.64);
-        if (a < 0.03) discard;
+        float spiral = ang * 3.0 - uTime * 1.15 + radNorm * 11.5;
+        vec3 nPos = vec3(cos(ang) * (2.0 + radNorm * 3.8), sin(ang) * (2.0 + radNorm * 3.8), radNorm * 5.2 - uTime * 0.24);
+        float turb = fbm3(nPos * 1.55) * 0.62 + (0.5 + 0.5 * sin(spiral)) * 0.38;
+        float lanes = 0.55 + 0.45 * sin(radNorm * 28.0 + turb * 4.2 - uTime * 0.8);
+        float texBoost = 0.52 + 0.48 * max(emTex.r, max(emTex.g, emTex.b));
+        float heat = sat((1.0 - radNorm * 0.72) * (0.55 + 0.68 * turb * lanes) * texBoost);
+        // Blazing Einstein photon-ring accent right around the silhouette of the jet-black Event Horizon!
+        float einsteinRing = exp(-pow((bRay - 10450.0) / 1250.0, 2.0));
+        vec3 outerEdge = vec3(0.58, 0.13, 0.02);
+        vec3 midAmber = vec3(1.00, 0.50, 0.09);
+        vec3 hotGold = vec3(1.00, 0.92, 0.60);
+        vec3 col = mix(outerEdge, midAmber, sat(heat * 1.38));
+        col = mix(col, hotGold, sat((heat - 0.50) * 2.10 + einsteinRing * 0.65));
+        float edgeFade = smoothstep(1.0, 0.56, radNorm) * holeMask;
+        float a = clamp((0.08 + 0.20 * heat + einsteinRing * 0.14) * edgeFade, 0.0, 0.30);
+        if (a < 0.015) discard;
         outColor = vec4(col, a);
         return;
       }
@@ -2275,6 +2319,7 @@ void main() {
     vec3 tintCol = mix(vec3(0.06, 0.16, 0.24), vec3(0.28, 0.60, 0.78), fres);
     vec3 gCol = tintCol * (0.55 + 0.45 * edgeRim)
               + dashBounce
+              + vec3(0.32, 0.88, 1.0) * uMuzzleGlow * (0.28 + 0.45 * fres)
               + uSunColor * (sunSpec * 1.15 + sunBroad * 0.22 + microScratch * (0.18 + sunBroad * 0.65))
               + vec3(0.62, 0.86, 1.0) * curvedStreak * fres * 0.26;
 
@@ -2299,12 +2344,26 @@ void main() {
 
   float ndl = dot(n, uSunDir);
   vec3 c;
-  if (uBlackHoleObj > 0.5 && length(alb.rgb) < 0.05 && uHasEmissiveTex < 0.5 && length(uEmissiveFactor) < 0.03) {
-    // Pitch-black Event Horizon Core with razor-thin shimmering golden photon-ring Fresnel edge!
+  if (uBlackHoleObj > 0.5) {
+    // Supermassive Black Hole opaque core:
+    //  - EventHorizon (em == 0): ABSOLUTE PITCH-BLACK ZERO-LIGHT VOID (never sunlit white!)
+    //  - PhotonRing (em ~ warm white): Pitch-black interior + razor-thin blazing Einstein photon ring ONLY at grazing edge!
+    //  - DiskParticles (em ~ red): Shimmering golden-amber orbiting stardust embers
     float ndvBh = max(dot(n, viewDir), 0.0);
-    float rimBh = pow(1.0 - ndvBh, 6.8);
-    float shimmerBh = 0.80 + 0.20 * sin(atan(vLocalPos.y, vLocalPos.x) * 3.0 - uTime * 1.8);
-    c = vec3(1.0, 0.82, 0.42) * shelf(rimBh * 1.10 * shimmerBh, 5.0, d) * 0.95;
+    if (uEmissiveFactor.r > 0.7 && uEmissiveFactor.g < 0.2) {
+      float bhPulse = 0.78 + 0.26 * sin(uTime * 2.4 + vLocalPos.x * 0.002 + vLocalPos.z * 0.002);
+      c = mix(vec3(1.0, 0.54, 0.12), vec3(1.0, 0.88, 0.44), bhPulse) * bhPulse;
+    } else if (length(uEmissiveFactor) > 0.05) {
+      float tightRim = pow(1.0 - ndvBh, 10.5);
+      float haloRim = pow(1.0 - ndvBh, 5.8) * 0.46;
+      float sh = 0.86 + 0.14 * sin(atan(vLocalPos.y, vLocalPos.x) * 4.0 - uTime * 2.4);
+      vec3 ringCol = mix(vec3(1.0, 0.50, 0.08), vec3(1.0, 0.96, 0.78), sat(tightRim * 2.2));
+      c = ringCol * (haloRim + tightRim * 2.05) * sh;
+    } else {
+      c = vec3(0.0);
+    }
+    outColor = vec4(c, 0.25);
+    return;
   } else if (uHangarMode > 0.5) {
     // Enhanced Station Hangar Bay Studio Lighting: dual cool-cyan portal + warm amber maintenance floods
     // + rich metallic floor/turntable Fresnel reflections + subtle animated deck light sweep!
@@ -2336,8 +2395,19 @@ void main() {
   } else {
     float key = ndl * 0.74 + n.y * 0.26;
     float stepLit = shelf(key * 0.56 + 0.44, 5.0, d);
-    vec3 ambTint = uIsCockpit > 0.5 ? vec3(0.28, 0.36, 0.48) : vec3(0.20, 0.26, 0.38);
+    vec3 ambTint = uIsCockpit > 0.5 ? vec3(0.28, 0.36, 0.48)
+                 : uStationFill > 0.5 ? vec3(0.25, 0.31, 0.44) : vec3(0.20, 0.26, 0.38);
     c = alb.rgb * mix(ambTint, uSunColor * 1.24, stepLit);
+
+    // Subtle warm/cyan architectural bay fill on orbital stations & Venator hull!
+    if (uStationFill > 0.5) {
+      float rimSt = pow(1.0 - max(dot(n, viewDir), 0.0), 2.4);
+      c += alb.rgb * vec3(0.34, 0.66, 0.96) * rimSt * 0.36;
+      c += alb.rgb * vec3(1.0, 0.76, 0.40) * sat(-ndl * 0.5 + 0.25) * 0.16;
+    }
+    if (uIsCockpit > 0.5 && uMuzzleGlow > 0.01) {
+      c += vec3(0.22, 0.72, 0.95) * uMuzzleGlow * sat(n.z * 0.5 + 0.5) * 0.26;
+    }
 
     // Specular metallic sheen on fighter & hub panels
     float shine = dot(reflect(-viewDir, n), uSunDir);
@@ -2361,13 +2431,13 @@ void main() {
         float bhPulse = 0.78 + 0.26 * sin(uTime * 2.4 + vLocalPos.x * 0.002 + vLocalPos.z * 0.002);
         c = mix(vec3(1.0, 0.54, 0.12), vec3(1.0, 0.88, 0.44), bhPulse) * bhPulse;
       } else {
-        // PhotonRing enclosing EventHorizon: obsidian pitch-black Event Horizon void in center,
-        // blazing golden-white Einstein photon ring ONLY around the grazing horizon silhouette!
-        float rim = pow(1.0 - ndvBh, 4.2);
-        float tightRim = pow(1.0 - ndvBh, 8.5);
-        float sh = 0.84 + 0.16 * sin(atan(vLocalPos.y, vLocalPos.x) * 4.0 - uTime * 2.2);
-        vec3 ringCol = mix(vec3(1.0, 0.58, 0.12), vec3(1.0, 0.96, 0.76), sat(tightRim * 1.6));
-        c = ringCol * (rim * 0.85 + tightRim * 1.35) * sh;
+        // PhotonRing enclosing EventHorizon: absolute pitch-black abyss in center,
+        // razor-sharp blazing golden-white Einstein photon ring ONLY at the grazing edge!
+        float rim = pow(1.0 - ndvBh, 5.4);
+        float tightRim = pow(1.0 - ndvBh, 11.0);
+        float sh = 0.85 + 0.15 * sin(atan(vLocalPos.y, vLocalPos.x) * 4.0 - uTime * 2.2);
+        vec3 ringCol = mix(vec3(1.0, 0.56, 0.12), vec3(1.0, 0.97, 0.82), sat(tightRim * 1.8));
+        c = ringCol * (rim * 0.78 + tightRim * 1.55) * sh;
       }
     } else {
       c += uEmissiveFactor * (uHangarMode > 0.5 ? 1.85 : 1.18) * emGain;
@@ -2392,7 +2462,11 @@ void main() {
     c = mix(c, uFogColor, fog);
   }
 
-  float outA = uIsCockpit > 0.5 ? 0.25 : (uUseTag > 0.5 ? 0.92 : 0.25);
+  // Alpha tagging:
+  //  0.92 = player ship silhouette (triggers 1px outline)
+  //  0.38 = solid 3D cockpit interior (occludes sun flare & blocks blaster shots pixel-exactly, NO outline!)
+  //  0.25 = stations/world props (occludes sun flare, NO outline)
+  float outA = uIsCockpit > 0.5 ? 0.38 : (uUseTag > 0.5 ? 0.92 : 0.25);
   outColor = vec4(c, outA);
 }
 `;
@@ -2479,7 +2553,7 @@ void main() {
 export const SHOT3D_VS = `
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNorm;
-layout(location = 2) in float aCore; // 1 = inner hot core, 0 = outer plasma sheath
+layout(location = 2) in float aCore; // 1.0 = hot white core, 0.5 = plasma jacket, 0.0 = wide motion-blur bloom
 
 uniform vec3 uObjRelPos;
 uniform mat3 uObjBasis;
@@ -2488,6 +2562,7 @@ uniform vec2 uDisplaySize;
 
 out vec3 vRelPos;
 out vec3 vNorm;
+out vec3 vAxis;
 out float vCore;
 out float vAlong;
 
@@ -2496,8 +2571,10 @@ void main() {
   vec3 wp = uObjRelPos + uObjBasis * lp;
   vRelPos = wp;
   vNorm = normalize(uObjBasis * aNorm);
+  vAxis = normalize(uObjBasis[2]);
   vCore = aCore;
-  vAlong = clamp(aPos.z * 0.5 + 0.5, 0.0, 1.0);
+  // Normalize along [-1.72 .. +1.18] -> 0 at trailing motion-blur wake, 1 at hot tip!
+  vAlong = clamp((aPos.z + 1.72) / 2.90, 0.0, 1.0);
   vec3 v = vec3(dot(wp, uCamMat[0]), dot(wp, uCamMat[1]), dot(wp, uCamMat[2]));
   float aspect = uDisplaySize.y / max(1.0, uDisplaySize.x);
   gl_Position = vec4(v.x * uFocal * 2.0 * aspect, v.y * uFocal * 2.0 + (1.0 - uCy * 2.0) * v.z, v.z - 0.7, v.z);
@@ -2508,35 +2585,58 @@ export const SHOT3D_FS = `
 uniform vec3 uShotCol;
 uniform vec3 uShotCore;
 uniform sampler2D uSceneDepth;
+uniform sampler2D uSceneColor;
 uniform vec2 uDisplaySize;
 
 in vec3 vRelPos;
 in vec3 vNorm;
+in vec3 vAxis;
 in float vCore;
 in float vAlong;
 
 out vec4 outColor;
 
 void main() {
-  // Exact 3D occlusion against low-res scene depth buffer (ships, stations, asteroids, planets, mountains!)
   vec2 uv = gl_FragCoord.xy / max(vec2(1.0), uDisplaySize);
-  float sceneZ = texture(uSceneDepth, clamp(uv, 0.001, 0.999)).r;
+  vec2 cuv = clamp(uv, 0.001, 0.999);
+  // 1. Pixel-exact 3D cockpit mask (alpha = 0.38): blaster bolts NEVER draw on top of cockpit dashboard/struts!
+  float sceneA = texture(uSceneColor, cuv).a;
+  if (sceneA > 0.32 && sceneA < 0.46) discard;
+  // 2. Exact 3D occlusion against world depth buffer (ships, stations, asteroids, planets, mountains!)
+  float sceneZ = texture(uSceneDepth, cuv).r;
   if (gl_FragCoord.z > sceneZ + 0.0008) discard;
 
   vec3 viewDir = normalize(-vRelPos);
   vec3 n = length(vNorm) > 1e-5 ? normalize(vNorm) : viewDir;
-  float ndv = abs(dot(n, viewDir));
-  float taper = smoothstep(0.0, 0.20, vAlong) * smoothstep(1.0, 0.82, vAlong);
+  // Project viewDir perpendicular to bolt axis so shots look lush & glowing EVEN when fired straight ahead!
+  vec3 axis = length(vAxis) > 1e-5 ? normalize(vAxis) : vec3(0.0, 0.0, 1.0);
+  vec3 viewPerp = viewDir - axis * dot(viewDir, axis);
+  float vpLen = length(viewPerp);
+  float cylCenter = vpLen > 0.015 ? abs(dot(n, viewPerp / vpLen)) : 1.0;
+  float edgeFac = mix(1.0, cylCenter, smoothstep(0.015, 0.16, vpLen));
 
-  // Volumetric brightness stays vivid both head-on/tail-on (chase fire) AND broadside!
-  if (vCore > 0.5) {
-    float glow = (0.68 + 0.32 * pow(ndv, 0.5)) * (0.72 + 0.28 * taper);
-    vec3 col = mix(uShotCol, uShotCore, 0.86);
-    outColor = vec4(col * 1.55, clamp(glow * 0.98, 0.0, 0.99));
+  float headHot = smoothstep(0.22, 0.88, vAlong) * smoothstep(1.0, 0.91, vAlong);
+  float tailWake = smoothstep(0.0, 0.56, vAlong) * smoothstep(1.0, 0.86, vAlong);
+
+  // Cinematic 3-layer EVERSPACE 2 / Star Wars Blaster Pulse:
+  //  - Incandescent white-hot inner plasma core
+  //  - Saturated high-energy mid plasma jacket
+  //  - Wide soft Gaussian bloom halo + elongated motion-blur wake fading smoothly backward!
+  if (vCore > 0.75) {
+    float coreFall = pow(edgeFac, 0.58) * (0.78 + 0.22 * headHot);
+    vec3 col = mix(uShotCol, uShotCore, 0.94);
+    outColor = vec4(col * 2.20, clamp(coreFall * 0.98, 0.0, 0.99));
+  } else if (vCore > 0.25) {
+    float jacket = pow(edgeFac, 1.45) * (0.38 + 0.62 * tailWake);
+    vec3 col = mix(uShotCol * 0.92, mix(uShotCol, uShotCore, 0.45), pow(edgeFac, 1.6) * headHot);
+    outColor = vec4(col * 1.48, clamp(jacket * 0.82, 0.0, 0.88));
   } else {
-    float sheath = (0.42 + 0.58 * pow(ndv, 0.65)) * (0.45 + 0.55 * taper);
-    vec3 col = mix(uShotCol * 0.88, uShotCol * 1.42, 0.4 + 0.6 * ndv);
-    outColor = vec4(col, clamp(sheath * 0.84, 0.0, 0.90));
+    // Sleek feathered Gaussian bloom aura + crisp motion-blur afterimage wake!
+    float radialSoft = pow(edgeFac, 2.75);
+    float blurTail = pow(tailWake, 1.25);
+    float shimmer = 0.90 + 0.10 * sin(vAlong * 20.0 - uTime * 32.0);
+    vec3 bloomCol = mix(uShotCol * 0.68, uShotCol * 1.32, headHot);
+    outColor = vec4(bloomCol * shimmer, clamp(radialSoft * blurTail * 0.42, 0.0, 0.48));
   }
 }
 `;
