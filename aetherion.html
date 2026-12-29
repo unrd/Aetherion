@@ -21,11 +21,25 @@
       position: fixed; inset: 0; z-index: 80;
       display: flex; flex-direction: column; align-items: center; justify-content: space-between;
       padding: clamp(32px, 6vh, 64px) 24px clamp(26px, 5vh, 48px);
-      background: radial-gradient(circle at 50% 48%, rgba(4, 10, 18, 0.12) 0%, rgba(2, 5, 10, 0.62) 100%);
+      background: #040911;
       transition: opacity 780ms ease;
       cursor: pointer;
     }
     #introOverlay[hidden] { display: none; }
+    #introError {
+      font-size: 11px; letter-spacing: 0.08em; color: #ff9f86; text-align: center;
+      line-height: 1.45; padding: 8px 12px; border: 1px solid rgba(240, 101, 67, 0.48);
+      background: rgba(24, 8, 8, 0.72); pointer-events: auto;
+    }
+    #introError[hidden] { display: none; }
+    #introRetryBtn {
+      padding: 8px 16px; font-family: var(--es-font-ui); font-size: 11px;
+      letter-spacing: 0.14em; text-transform: uppercase; cursor: pointer;
+      background: rgba(243, 201, 91, 0.16); border: 1px solid var(--es-gold-bright);
+      color: var(--es-gold-bright); pointer-events: auto;
+    }
+    #introRetryBtn:hover { background: rgba(243, 201, 91, 0.28); }
+    #introRetryBtn[hidden] { display: none; }
     .intro-spacer { height: 24px; }
     .intro-center {
       display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center;
@@ -693,13 +707,75 @@
     #hangarStationName { font-size: 16px; letter-spacing: 0.16em; color: var(--es-gold-bright); text-transform: uppercase; }
     #hangarSystemSub { font-size: 10px; letter-spacing: 0.12em; color: var(--es-cyan); text-transform: uppercase; }
     .h-meta { display: flex; justify-content: space-between; font-size: 10px; letter-spacing: 0.11em; color: rgba(226, 240, 248, 0.88); margin-top: 4px; }
-    .h-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .h-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
     .h-tab-btn {
-      padding: 7px 6px; background: rgba(10, 22, 34, 0.65); border: 1px solid rgba(176, 218, 236, 0.22);
-      color: rgba(208, 228, 240, 0.76); font-family: var(--es-font-ui); font-size: 10px;
-      letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer;
+      flex: 1 1 30%; min-width: 0; padding: 7px 6px; background: rgba(10, 22, 34, 0.65); border: 1px solid rgba(176, 218, 236, 0.22);
+      color: rgba(208, 228, 240, 0.76); font-family: var(--es-font-ui); font-size: 9.5px;
+      letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer; white-space: nowrap;
     }
     .h-tab-btn.active { border-color: var(--es-gold-bright); color: var(--es-gold-bright); background: rgba(243, 201, 91, 0.14); }
+    .h-tab-btn.contraband.active { border-color: #ff8e6b; color: #ffb399; background: rgba(240, 101, 67, 0.16); }
+
+    /* Dredge-style 6x4 Cargo Slot Grid + Black Market + Bar */
+    .cargo-grid-wrap {
+      display: flex; flex-direction: column; gap: 6px; padding: 8px 9px;
+      background: rgba(5, 12, 20, 0.72); border: 1px solid rgba(176, 218, 236, 0.20);
+    }
+    .cargo-grid-head {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      font-size: 9px; letter-spacing: 0.1em; color: var(--es-cyan); text-transform: uppercase;
+    }
+    .cargo-grid {
+      display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px;
+    }
+    .cargo-cell {
+      position: relative; aspect-ratio: 1 / 0.88; min-height: 36px; padding: 3px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; font-family: var(--es-font-ui);
+      background: rgba(8, 18, 28, 0.56); border: 1px dashed rgba(176, 218, 236, 0.18);
+      color: rgba(176, 218, 236, 0.35); font-size: 8px; cursor: default; overflow: hidden;
+    }
+    .cargo-cell.occupied {
+      border-style: solid; border-color: rgba(114, 214, 232, 0.55);
+      background: rgba(14, 34, 48, 0.86); color: #edf5f8;
+    }
+    .cargo-cell.occupied.contraband {
+      border-color: rgba(240, 101, 67, 0.72);
+      background: rgba(44, 16, 18, 0.82); color: #ffd4c6;
+    }
+    .cargo-cell.sellable { cursor: pointer; }
+    .cargo-cell.sellable:hover {
+      border-color: var(--es-gold-bright); box-shadow: 0 0 10px rgba(243, 201, 91, 0.28);
+    }
+    .cargo-cell-code { font-size: 8px; font-weight: 700; letter-spacing: 0.04em; line-height: 1.1; color: var(--es-gold-bright); }
+    .cargo-cell.contraband .cargo-cell-code { color: #ff9c7a; }
+    .cargo-cell-tag { font-size: 7px; color: rgba(206, 230, 244, 0.76); line-height: 1.05; margin-top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cargo-cell-badge {
+      position: absolute; top: 1px; right: 2px; font-size: 7px; color: #ff7c5c; line-height: 1;
+    }
+    .bm-tag {
+      display: inline-block; padding: 1px 5px; margin-left: 5px; font-size: 8px;
+      border: 1px solid rgba(240, 101, 67, 0.6); color: #ff9e82; background: rgba(240, 101, 67, 0.14);
+    }
+    .bar-card {
+      padding: 9px 10px; background: rgba(8, 18, 28, 0.72); border: 1px solid rgba(176, 218, 236, 0.18);
+      border-left: 2px solid var(--es-gold); display: flex; flex-direction: column; gap: 5px;
+    }
+    .bar-card.intel { border-left-color: var(--es-cyan); }
+    .bar-card.broker { border-left-color: #d9a4ff; }
+    .bar-card-title { font-size: 10px; letter-spacing: 0.09em; color: var(--es-gold-bright); text-transform: uppercase; }
+    .bar-card.intel .bar-card-title { color: var(--es-cyan); }
+    .bar-card.broker .bar-card-title { color: #e2bfff; }
+    .bar-card-body { font-size: 10px; line-height: 1.44; color: var(--es-text-secondary); }
+    .bar-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
+    .port-tabs { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
+    .port-tab-btn {
+      padding: 6px 14px; background: rgba(8, 18, 28, 0.72); border: 1px solid rgba(176, 218, 236, 0.28);
+      color: var(--es-text-secondary); font-family: var(--es-font-ui); font-size: 11px;
+      letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer;
+    }
+    .port-tab-btn.active { border-color: var(--es-gold-bright); color: var(--es-gold-bright); background: rgba(243, 201, 91, 0.16); }
+    .port-tab-btn.contraband.active { border-color: #ff8e6b; color: #ffb399; background: rgba(240, 101, 67, 0.16); }
     #hangarTabBody { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-right: 2px; }
     .h-sec-title { font-size: 10px; letter-spacing: 0.14em; color: var(--es-cyan); text-transform: uppercase; }
     .h-ship-list { display: flex; flex-direction: column; gap: 8px; }
@@ -931,6 +1007,8 @@
     <div class="intro-bottom">
       <div class="intro-prog-track"><div id="introProgFill"></div></div>
       <div id="introProgLabel">ИНИЦИАЛИЗАЦИЯ WEBGL 2 · 8%</div>
+      <div id="introError" hidden></div>
+      <button type="button" id="introRetryBtn" hidden>ПОВТОРИТЬ ЗАГРУЗКУ</button>
       <div class="intro-unrd">UNRD</div>
     </div>
   </div>
@@ -1187,6 +1265,7 @@
           <button type="button" class="map3d-sys-tab" data-preview-sys="aetheris">ЭТЕРИС</button>
           <button type="button" class="map3d-sys-tab" data-preview-sys="ceto">ЦЕТО</button>
           <button type="button" class="map3d-sys-tab" data-preview-sys="kryon">КРИОН</button>
+          <button type="button" class="map3d-sys-tab" data-preview-sys="erebus">ЭРЕБ</button>
           <button type="button" class="map3d-sys-tab" data-preview-sys="theia">ТЕЙЯ</button>
         </div>
       </div>
@@ -1251,6 +1330,8 @@
         <button type="button" class="h-tab-btn active" data-hangar-tab="ship">КОРАБЛЬ</button>
         <button type="button" class="h-tab-btn" data-hangar-tab="upgrades">МОДУЛИ</button>
         <button type="button" class="h-tab-btn" data-hangar-tab="trade">ТОРГОВЛЯ</button>
+        <button type="button" class="h-tab-btn contraband" data-hangar-tab="blackmarket">ЧЁРНЫЙ РЫНОК</button>
+        <button type="button" class="h-tab-btn" data-hangar-tab="bar">БАР</button>
       </div>
       <div id="hangarTabBody"></div>
       <button type="button" class="h-launch-btn" id="hangarBtnLaunch">ВЫЛЕТ В КОСМОС [ESC]</button>
@@ -1380,12 +1461,22 @@
           <es-badge id="portCreditsBadge" tone="gold">БАЛАНС: 0 КР</es-badge>
           <es-badge id="portCargoBadge" tone="cyan">ТРЮМ: 0/24 Т</es-badge>
         </div>
+        <div class="port-tabs" id="portTabs">
+          <button type="button" class="port-tab-btn active" data-port-tab="trade">ТОРГОВЛЯ</button>
+          <button type="button" class="port-tab-btn contraband" data-port-tab="blackmarket">ЧЁРНЫЙ РЫНОК</button>
+          <button type="button" class="port-tab-btn" data-port-tab="bar">БАР</button>
+        </div>
       </header>
 
-      <div class="ae-port-layout">
-        <es-panel title="ТОВАРНАЯ БИРЖА И ТРЮМ" subtitle="ДИНАМИЧЕСКИЕ КОТИРОВКИ СЕКТОРА" accent="gold" diamond>
-          <div id="portGoodsList" class="port-goods-list"></div>
-        </es-panel>
+      <div id="portPanelTrade" class="ae-port-layout" data-port-panel="trade">
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <es-panel title="ТОВАРНАЯ БИРЖА И ТРЮМ" subtitle="ДИНАМИЧЕСКИЕ КОТИРОВКИ СЕКТОРА" accent="gold" diamond>
+            <div id="portGoodsList" class="port-goods-list"></div>
+          </es-panel>
+          <es-panel title="ТРЮМ КОРАБЛЯ (6×4)" subtitle="1 ПРЕДМЕТ = 1 ЯЧЕЙКА · НАЖМИТЕ ДЛЯ ПРОДАЖИ">
+            <div id="portCargoGridTrade"></div>
+          </es-panel>
+        </div>
 
         <div style="display:flex;flex-direction:column;gap:14px">
           <es-panel title="ОБСЛУЖИВАНИЕ ИСТРЕБИТЕЛЯ" subtitle="ДОКОВЫЙ РЕМОНТ И БОЕЗАПАС" accent="gold">
@@ -1398,6 +1489,24 @@
             <div id="portUpgradesList" class="port-upgrades-list"></div>
           </es-panel>
         </div>
+      </div>
+
+      <div id="portPanelBlackMarket" class="ae-port-layout" data-port-panel="blackmarket" hidden>
+        <es-panel title="ЧЁРНЫЙ РЫНОК · КОНТРАБАНДА" subtitle="СДЕЛКИ БЕЗ ТАМОЖЕННОЙ РЕГИСТРАЦИИ" accent="gold" diamond>
+          <div id="portBlackMarketList" class="port-goods-list"></div>
+        </es-panel>
+        <es-panel title="ГРУЗОВАЯ СЕТКА (6×4)" subtitle="КОНТРАБАНДА И ОСНОВНОЙ ГРУЗ">
+          <div id="portCargoGridBm"></div>
+        </es-panel>
+      </div>
+
+      <div id="portPanelBar" class="ae-port-layout" data-port-panel="bar" hidden>
+        <es-panel title="БАР · ТОРГОВЫЕ СЛУХИ" subtitle="ЛУЧШИЕ МЕЖСИСТЕМНЫЕ МАРШРУТЫ" accent="gold" diamond>
+          <div id="portBarRumors" class="port-goods-list"></div>
+        </es-panel>
+        <es-panel title="РАЗВЕДДАННЫЕ И БРОКЕР" subtitle="СЕКТОРНЫЕ КОНТАКТЫ И НАВОДКИ">
+          <div id="portBarIntel" class="port-goods-list"></div>
+        </es-panel>
       </div>
     </div>
 

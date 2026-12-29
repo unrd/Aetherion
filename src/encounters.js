@@ -80,22 +80,22 @@ export class FreeEncounterManager {
     }
 
     // Pick initial Combat Patrol Zone: nearest asteroid belt if reasonably close,
-    // otherwise ~2.4 СВ.Л. ahead-port of the sector station (and spawn Wave 1 around player lane).
+    // otherwise ~27 км ahead-port of the 15x sector station (and spawn Wave 1 around player lane).
     const st = sys.station.pos;
-    let patrolPos = [st[0] - 1800, st[1] + 160, st[2] + 1600];
+    let patrolPos = [st[0] - 27000, st[1] + 2400, st[2] + 24000];
     let bestBeltD = Infinity;
     for (const belt of sys.belts || []) {
       const d = len(sub(belt.pos, sys.spawnPos));
       if (d < bestBeltD) {
         bestBeltD = d;
-        if (d < 4500) patrolPos = [...belt.pos];
+        if (d < 45000) patrolPos = [...belt.pos];
       }
     }
     this.combatZonePos = patrolPos;
 
     // Spawn Wave 1 immediately in Free Mode so combat patrol is active on arrival
     if (this.app.gameMode === 'free' && this.app.mode === 'space') {
-      const anchor = add(sys.spawnPos, [680, 90, 560]);
+      const anchor = add(sys.spawnPos, [2400, 300, 2000]);
       this.combatZonePos = anchor;
       this.spawnWave(1, anchor);
     }

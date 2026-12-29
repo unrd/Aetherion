@@ -5,13 +5,59 @@
 
 import { QUALITY_NAMES, QUALITY_PRESETS, SYSTEMS } from './data.js';
 import { pixelIcon } from './icons.js';
-import { PLAYER_SHIPS, SHIP_SPEC } from './state.js';
+import { PLAYER_SHIPS, saveFreeProgress, SHIP_SPEC } from './state.js';
 import { ARCHIVE_LOGS, CHARACTERS, CUTSCENES, SCENE_META, STORY_STAGES } from './story.js';
 import {
-  getCargoCount, getDynamicPortPrices, getRepairRearmCost,
-  MAX_CARGO_UNITS, PORT_UPGRADES, TRADE_GOODS,
+  ensureCargoSlots, getBlackMarketList, getCargoCount, getMarketList,
+  getRepairRearmCost, getTradeRumors, MAX_CARGO_UNITS, PORT_UPGRADES,
+  sellCargoSlot,
 } from './trading.js';
 import { clamp, dot, formatDist, len, sub } from './math.js';
+
+const CARGO_SHORT_NAMES = {
+  aerogel: 'АЭРОГ.',
+  cinnabar: 'КИНОВ.',
+  cryoresin: 'СМОЛА',
+  stormcore: 'КОНД.',
+  aether_cell: 'ЭФИР',
+  titanium_ore: 'ТИТАН',
+  cryo_meds: 'МЕД.',
+  swarm_shards: 'РОЙ',
+  unmarked_isotopes: 'ИЗОТ.',
+  pirate_decoders: 'ДЕКОД.',
+};
+
+function renderPortCargoGridHtml(freeProgress, sellable = true) {
+  const slots = ensureCargoSlots(freeProgress);
+  const used = slots.reduce((n, s) => (s ? n + 1 : n), 0);
+  const cells = slots.map((slot, idx) => {
+    if (!slot) {
+      return `<div class="cargo-cell" data-slot-idx="${idx}" title="Пустая ячейка"><span>·</span></div>`;
+    }
+    const short = CARGO_SHORT_NAMES[slot.id] || slot.name.slice(0, 6);
+    const cls = `cargo-cell occupied ${slot.contraband ? 'contraband' : ''} ${sellable ? 'sellable' : ''}`;
+    const tip = sellable
+      ? `${slot.name} — нажмите, чтобы продать`
+      : `${slot.name}${slot.contraband ? ' (Контрабанда)' : ''}`;
+    return `
+      <button type="button" class="${cls}" data-cargo-slot="${idx}" title="${tip}" ${sellable ? '' : 'disabled'}>
+        ${slot.contraband ? '<span class="cargo-cell-badge">▲</span>' : ''}
+        <span class="cargo-cell-code">${short}</span>
+        <span class="cargo-cell-tag">${slot.contraband ? 'КОНТР' : '1 Т'}</span>
+      </button>
+    `;
+  }).join('');
+
+  return `
+    <div class="cargo-grid-wrap">
+      <div class="cargo-grid-head">
+        <span>СЕТКА ТРЮМА (6×4)</span>
+        <span>${used}/${MAX_CARGO_UNITS} ЯЧЕЕК</span>
+      </div>
+      <div class="cargo-grid">${cells}</div>
+    </div>
+  `;
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -73,6 +119,9 @@ export class AetherionUI {
     this.cs = null;
     this.radio = null;
     this.activePrompt = null;
+    this.portTab = 'trade';
+    this.portBarTipText = '';
+    this.portBarIntelNote = '';
     this._mountPixelIcons();
     this._bindEvents();
   }
@@ -121,6 +170,13 @@ export class AetherionUI {
       app.repairAtAirPort();
       this.renderAirPort();
     });
+    for (const btn of document.querySelectorAll('#portTabs [data-port-tab]')) {
+      btn.addEventListener('click', () => {
+        if (window.ESUI) window.ESUI.playSound('tab');
+        this.portTab = btn.dataset.portTab || 'trade';
+        this.renderAirPort();
+      });
+    }
 
     $('tacTabs').addEventListener('es-change', (e) => {
       if (e.detail.value === 'map') this.renderSystemMap();
@@ -157,7 +213,11 @@ export class AetherionUI {
     if (hangarEl) hangarEl.hidden = screen !== 'hangar';
     $('startOverlay').open = screen === 'start';
     $('tacticalOverlay').open = screen === 'tactical';
-    $('portOverlay').open = screen === 'port';
+    const portOv = $('portOverlay');
+    if (portOv) {
+      if (screen === 'port' && !portOv.open) this.portTab = 'trade';
+      portOv.open = screen === 'port';
+    }
     $('deathOverlay').open = screen === 'dead';
     $('cutsceneOverlay').hidden = screen !== 'cutscene';
     $('flightHud').hidden = screen !== 'flight';
@@ -645,6 +705,7 @@ export class AetherionUI {
       { id: 'aetheris', label: 'ЭТЕРИС' },
       { id: 'ceto', label: 'ЦЕТО' },
       { id: 'kryon', label: 'КРИОН' },
+      { id: 'erebus', label: 'ЭРЕБ' },
       { id: 'theia', label: 'ТЕЙЯ' },
     ];
     if (!this.selectedJumpSysId || this.selectedJumpSysId === sys.id || !SYSTEMS[this.selectedJumpSysId]) {
@@ -681,38 +742,65 @@ export class AetherionUI {
     if (jumpBtn._label) jumpBtn._label.textContent = `ГРАВИ-ПРЫЖОК → ${other.name}`;
   }
 
+  _bindPortCargoGridSell(container, fp, sysId) {
+    if (!container) return;
+    for (const cell of container.querySelectorAll('.cargo-cell.sellable[data-cargo-slot]')) {
+      cell.addEventListener('click', () => {
+        const idx = Number(cell.dataset.cargoSlot);
+        const res = sellCargoSlot(fp, idx, sysId);
+        if (res.ok) {
+          this.app.audio.playPickup();
+          this.showToast(`ПРОДАНО: ${res.good.name} (+${res.revenue} КР)`, 2.0);
+          this.renderAirPort();
+        }
+      });
+    }
+  }
+
   renderAirPort() {
     const app = this.app;
     const fp = app.freeProgress || { credits: 0, upgrades: {}, cargo: {} };
+    ensureCargoSlots(fp);
     const stats = app.getActiveShipStats();
     const credits = fp.credits || 0;
     const cargoUsed = getCargoCount(fp);
-    const prices = getDynamicPortPrices(app.time, app.sys?.id || 'aetheris');
+    const sysId = app.sys?.id || 'aetheris';
+    const market = getMarketList(sysId, false);
 
     $('portCreditsBadge').textContent = `БАЛАНС: ${credits} КР`;
     $('portCargoBadge').textContent = `ТРЮМ: ${cargoUsed}/${MAX_CARGO_UNITS} Т`;
 
+    for (const btn of document.querySelectorAll('#portTabs [data-port-tab]')) {
+      btn.classList.toggle('active', btn.dataset.portTab === this.portTab);
+    }
+    const pTrade = $('portPanelTrade');
+    const pBm = $('portPanelBlackMarket');
+    const pBar = $('portPanelBar');
+    if (pTrade) pTrade.hidden = this.portTab !== 'trade';
+    if (pBm) pBm.hidden = this.portTab !== 'blackmarket';
+    if (pBar) pBar.hidden = this.portTab !== 'bar';
+
     const goodsEl = $('portGoodsList');
     if (goodsEl) {
-      goodsEl.innerHTML = TRADE_GOODS.map((g) => {
-        const held = Math.max(0, Math.floor(Number(fp.cargo?.[g.id]) || 0));
-        const p = prices[g.id];
-        const canBuy = credits >= p.buyPrice && cargoUsed < MAX_CARGO_UNITS;
+      goodsEl.innerHTML = market.map(({ good, buyPrice, sellPrice, trend, stock }) => {
+        const held = Math.max(0, Math.floor(Number(fp.cargo?.[good.id]) || 0));
+        const canBuy = credits >= buyPrice && cargoUsed < MAX_CARGO_UNITS && stock > 0;
         const canSell = held > 0;
-        const arrow = p.trend === 'up' ? '▲' : p.trend === 'down' ? '▼' : '•';
+        const arrow = trend === 'up' ? '▲' : trend === 'down' ? '▼' : '•';
         return `
           <div class="port-row">
             <div>
-              <div class="port-row-title">${g.name} · В ТРЮМЕ: ${held} ${g.unit}</div>
-              <div class="port-row-sub">${g.desc}</div>
+              <div class="port-row-title">${good.name} · В ТРЮМЕ: ${held} ${good.unit}</div>
+              <div class="port-row-sub">${good.desc}</div>
               <div class="port-row-prices">
-                <span>ПОКУПКА: ${p.buyPrice} КР ${arrow}</span>
-                <span>ПРОДАЖА: ${p.sellPrice} КР</span>
+                <span>ПОКУПКА: ${buyPrice} КР ${arrow}</span>
+                <span>ПРОДАЖА: ${sellPrice} КР</span>
+                <span>ЗАПАС: ${stock}</span>
               </div>
             </div>
             <div class="port-row-actions">
-              <button type="button" class="port-btn port-buy-btn" data-good-id="${g.id}" ${canBuy ? '' : 'disabled'}>+1 КУПИТЬ</button>
-              <button type="button" class="port-btn sell port-sell-btn" data-good-id="${g.id}" ${canSell ? '' : 'disabled'}>-1 ПРОДАТЬ</button>
+              <button type="button" class="port-btn port-buy-btn" data-good-id="${good.id}" ${canBuy ? '' : 'disabled'}>+1 КУПИТЬ</button>
+              <button type="button" class="port-btn sell port-sell-btn" data-good-id="${good.id}" ${canSell ? '' : 'disabled'}>-1 ПРОДАТЬ</button>
             </div>
           </div>
         `;
@@ -730,6 +818,120 @@ export class AetherionUI {
           this.renderAirPort();
         });
       }
+    }
+
+    const tradeGridEl = $('portCargoGridTrade');
+    if (tradeGridEl) {
+      tradeGridEl.innerHTML = renderPortCargoGridHtml(fp, true);
+      this._bindPortCargoGridSell(tradeGridEl, fp, sysId);
+    }
+
+    const bmEl = $('portBlackMarketList');
+    if (bmEl) {
+      const bmList = getBlackMarketList(sysId);
+      bmEl.innerHTML = bmList.map(({ good, buyPrice, sellPrice, trend, stock }) => {
+        const held = Math.max(0, Math.floor(Number(fp.cargo?.[good.id]) || 0));
+        const canBuy = credits >= buyPrice && cargoUsed < MAX_CARGO_UNITS && stock > 0;
+        const canSell = held > 0;
+        const arrow = trend === 'up' ? '▲' : trend === 'down' ? '▼' : '•';
+        return `
+          <div class="port-row">
+            <div>
+              <div class="port-row-title">${good.name} <span class="bm-tag">КОНТР.</span> · ${held} ${good.unit}</div>
+              <div class="port-row-sub">${good.desc}</div>
+              <div class="port-row-prices">
+                <span>ПОКУПКА: ${buyPrice} КР ${arrow}</span>
+                <span>ПРОДАЖА: ${sellPrice} КР</span>
+                <span>ЗАПАС: ${stock}</span>
+              </div>
+            </div>
+            <div class="port-row-actions">
+              <button type="button" class="port-btn port-bm-buy-btn" data-good-id="${good.id}" ${canBuy ? '' : 'disabled'}>+1 КУПИТЬ</button>
+              <button type="button" class="port-btn sell port-bm-sell-btn" data-good-id="${good.id}" ${canSell ? '' : 'disabled'}>-1 ПРОДАТЬ</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      for (const b of bmEl.querySelectorAll('.port-bm-buy-btn')) {
+        b.addEventListener('click', () => {
+          app.buyTradeGood(b.dataset.goodId);
+          this.renderAirPort();
+        });
+      }
+      for (const b of bmEl.querySelectorAll('.port-bm-sell-btn')) {
+        b.addEventListener('click', () => {
+          app.sellTradeGood(b.dataset.goodId);
+          this.renderAirPort();
+        });
+      }
+    }
+
+    const bmGridEl = $('portCargoGridBm');
+    if (bmGridEl) {
+      bmGridEl.innerHTML = renderPortCargoGridHtml(fp, true);
+      this._bindPortCargoGridSell(bmGridEl, fp, sysId);
+    }
+
+    const rumorsEl = $('portBarRumors');
+    if (rumorsEl) {
+      const rumors = getTradeRumors(sysId);
+      rumorsEl.innerHTML = `
+        <div class="bar-card">
+          <div class="bar-card-title">ТОРГОВЫЕ СЛУХИ СЕКТОРОВ</div>
+          <div class="bar-card-body">
+            ${rumors.length
+              ? rumors.map((r) => `<div>• ${r.text}</div>`).join('')
+              : '<div>Цены на бирже выровнялись — проверьте соседние системы.</div>'}
+          </div>
+        </div>
+      `;
+    }
+
+    const intelEl = $('portBarIntel');
+    if (intelEl) {
+      const rumors = getTradeRumors(sysId);
+      const best = rumors[0];
+      intelEl.innerHTML = `
+        <div class="bar-card intel">
+          <div class="bar-card-title">РАЗВЕДДАННЫЕ ФРОНТИРА</div>
+          <div class="bar-card-body">
+            <div>• Сектор <b>ЭРЕБ</b>: заброшенная станция «Эреб-7» (7 обломков и дрейфующие грузы).</div>
+            <div>• На орбитальных трассах замечены редкие грузовые транспортники и конвои из 3 истребителей.</div>
+          </div>
+        </div>
+        <div class="bar-card broker">
+          <div class="bar-card-title">БАРМЕН И БРОКЕР ПОРТА</div>
+          <div class="bar-card-body">
+            ${this.portBarTipText ? `<div style="color:var(--es-gold-bright);margin-bottom:4px">${this.portBarTipText}</div>` : ''}
+            ${this.portBarIntelNote ? `<div style="color:var(--es-cyan);margin-bottom:4px">${this.portBarIntelNote}</div>` : ''}
+            Свежие каналы спроса и координаты опасных секторов для перехвата.
+          </div>
+          <div class="bar-actions">
+            <button type="button" class="port-btn" id="portBarTipBtn" ${credits >= 30 ? '' : 'disabled'}>СВЕЖАЯ НАВОДКА (30 КР)</button>
+            <button type="button" class="port-btn sell" id="portBarIntelBtn">СЕКТОР «ЭРЕБ»</button>
+          </div>
+        </div>
+      `;
+      $('portBarTipBtn')?.addEventListener('click', () => {
+        if ((fp.credits || 0) < 30) return;
+        fp.credits -= 30;
+        saveFreeProgress(fp);
+        const fresh = getTradeRumors(sysId);
+        const pick = fresh[0] || best;
+        this.portBarTipText = pick
+          ? `НАВОДКА БРОКЕРА: ${pick.text}`
+          : 'НАВОДКА БРОКЕРА: везите облачный аэрогель с Нимбуса в систему Крион.';
+        app.audio.playPickup();
+        this.showToast('НАВОДКА ПОЛУЧЕНА (-30 КР)', 2.2);
+        this.renderAirPort();
+      });
+      $('portBarIntelBtn')?.addEventListener('click', () => {
+        this.portBarIntelNote = 'МАРШРУТ ЗАПИСАН: используйте 3D-карту [M] для прыжка в систему Эреб к руинам «Эреб-7».';
+        app.audio.playUi?.('tab');
+        this.showToast('ОРИЕНТИРОВКА НА «ЭРЕБ-7» СОХРАНЕНА', 2.2);
+        this.renderAirPort();
+      });
     }
 
     const repairCost = getRepairRearmCost(app.ship, app.missilesReady, fp);
@@ -1153,6 +1355,18 @@ export class AetherionUI {
         }
       }
 
+      if (app.sys.abandonedStation) {
+        const ab = app.sys.abandonedStation;
+        const abRel = sub(ab.pos, app.cam.pos);
+        const abP = app.renderer.projectToScreen(abRel, app.cam, vw, vh);
+        if (abP.visible && abP.x > 20 && abP.x < vw - 20 && abP.y > 20 && abP.y < vh - 20) {
+          markers.push({
+            cls: `signal ${app.waypointId === ab.id ? 'waypoint' : ''} ${lockedId === ab.id ? 'locked' : ''}`,
+            x: abP.x, y: abP.y, label: `${ab.name} · ${formatDist(len(abRel))}`,
+          });
+        }
+      }
+
       for (const pl of app.sys.planets) {
         const rel = sub(pl.pos, app.cam.pos);
         const surfDist = Math.max(0, len(rel) - pl.radius);
@@ -1188,6 +1402,23 @@ export class AetherionUI {
         const p = app.renderer.projectToScreen(rel, app.cam, vw, vh);
         if (p.visible && p.x > 20 && p.x < vw - 20 && p.y > 20 && p.y < vh - 20) {
           markers.push({ cls: 'signal', x: p.x, y: p.y, label: `СИГНАЛ · ${formatDist(d)}` });
+        }
+      }
+
+      for (const tr of (app.worldTransports || [])) {
+        if (!tr.alive) continue;
+        const rel = sub(tr.pos, app.cam.pos);
+        const d = len(rel);
+        if (d > 18000) continue;
+        const p = app.renderer.projectToScreen(rel, app.cam, vw, vh);
+        if (p.visible && p.x > 20 && p.x < vw - 20 && p.y > 20 && p.y < vh - 20) {
+          const isLocked = app.lockedEnemy?.obj === tr;
+          markers.push({
+            cls: isLocked ? 'enemy locked' : 'signal',
+            x: p.x, y: p.y,
+            label: `${tr.name} · ${formatDist(d)}`,
+            hp: clamp(tr.hp / tr.maxHp, 0, 1),
+          });
         }
       }
 
@@ -1270,13 +1501,15 @@ export class AetherionUI {
       if (!dr.alive) continue;
       const rel = sub(dr.pos, app.cam.pos);
       const d = len(rel);
-      if (d > 2600) continue;
+      const maxRange = (dr.isConvoy || dr.isTransport || dr.kind === 'freighter') ? 18000 : 8000;
+      if (d > maxRange) continue;
       const p = app.renderer.projectToScreen(rel, app.cam, vw, vh);
       if (p.visible && p.x > 20 && p.x < vw - 20 && p.y > 20 && p.y < vh - 20) {
         const isLocked = app.lockedEnemy?.obj === dr;
         markers.push({
-          cls: isLocked ? 'enemy locked' : 'enemy', x: p.x, y: p.y,
-          label: `${dr.name || 'ДРОН'} · ${Math.round(d)} М`,
+          cls: isLocked ? 'enemy locked' : (dr.isTransport && dr.faction !== 'enemy' ? 'signal' : 'enemy'),
+          x: p.x, y: p.y,
+          label: `${dr.name || 'ДРОН'} · ${formatDist(d)}`,
           hp: clamp(dr.hp / dr.maxHp, 0, 1),
         });
       }

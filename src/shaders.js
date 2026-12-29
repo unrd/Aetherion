@@ -336,9 +336,9 @@ vec3 renderSpaceBackdrop(vec3 r, float d) {
   return bg;
 }
 
-vec3 shadeStar(vec3 hitPos, vec3 center, float d) {
-  vec3 n = normalize(hitPos - center);
-  vec3 viewDir = normalize(-hitPos);
+vec3 shadeStar(vec3 hitOff, vec3 viewRay, float d) {
+  vec3 n = normalize(hitOff);
+  vec3 viewDir = -viewRay;
   float spin = uTime * 0.04;
   float cs = cos(spin), sn = sin(spin);
   vec3 rn = vec3(n.x * cs - n.z * sn, n.y, n.x * sn + n.z * cs);
@@ -349,8 +349,8 @@ vec3 shadeStar(vec3 hitPos, vec3 center, float d) {
   return ramp4(uStarCorona, uStarCol, mix(uStarCol, uStarCore, 0.65), uStarCore, temp, d);
 }
 
-vec3 shadePlanet(int i, vec3 hitPos, vec3 center, float d) {
-  vec3 n = normalize(hitPos - center);
+vec3 shadePlanet(int i, vec3 hitOff, vec3 center, vec3 viewRay, float d) {
+  vec3 n = normalize(hitOff);
   float spin = uTime * 0.008;
   float cs = cos(spin), sn = sin(spin);
   vec3 rn = vec3(n.x * cs - n.z * sn, n.y, n.x * sn + n.z * cs);
@@ -374,14 +374,14 @@ vec3 shadePlanet(int i, vec3 hitPos, vec3 center, float d) {
   if (cloud > 0.62) albedo = mix(albedo, vec3(0.95, 0.97, 0.96), shelf((cloud - 0.62) * 3.1, 3.0, d) * 0.72);
 
   // True heliocentric lighting from the physical central Star!
-  vec3 toStar = normalize(uStarSphere.xyz - hitPos);
+  vec3 toStar = normalize((uStarSphere.xyz - center) - hitOff);
   float ndl = dot(n, toStar);
   float lit = shelf(sat(ndl * 0.86 + 0.24), 5.0, d);
   vec3 col = albedo * mix(vec3(0.10, 0.12, 0.18), uSunColor * 1.14, lit);
   if (uPlanetC2[i].r > 0.75 && uPlanetC2[i].g < 0.45 && f > 0.55) {
     col += vec3(0.96, 0.38, 0.06) * shelf((f - 0.55) * 3.2, 4.0, d);
   }
-  float viewDot = sat(dot(n, normalize(-hitPos)));
+  float viewDot = sat(dot(n, -viewRay));
   float fresnel = pow(1.0 - viewDot, 2.6) * sat(ndl + 0.44);
   col += uPlanetAtmo[i] * shelf(fresnel * 1.25, 5.0, d) * 0.92;
   return col;
@@ -421,7 +421,36 @@ void main() {
     warpedNdc = ndc * (1.0 - bend);
   }
   vec3 r = normalize(uCamMat[0] * warpedNdc.x + uCamMat[1] * warpedNdc.y + uCamMat[2]);
-  vec3 bg = renderSpaceBackdrop(r, d);
+  // Black Hole gravitational spacetime lensing contour (bends background ray radially away from bhDir)
+  vec3 bgRay = r;
+  float bhAlong = 0.0;
+  float bhBRay = 1e18;
+  float bhHorizonR = 0.0;
+  if (uBlackHoleSphere.w > 1.0) {
+    vec3 bhC = uBlackHoleSphere.xyz;
+    float bhR = uBlackHoleSphere.w;
+    bhAlong = dot(bhC, r);
+    if (bhAlong > 0.0) {
+      vec3 perpV = r * bhAlong - bhC;
+      bhBRay = length(perpV);
+      bhHorizonR = bhR * 0.245;
+      float bhLensOuter = bhHorizonR * 2.8;
+      if (bhBRay >= bhHorizonR && bhBRay < bhLensOuter) {
+        vec3 bhDir = normalize(bhC);
+        vec3 radPerp = bhBRay > 1e-4 ? perpV / bhBRay : normalize(cross(bhDir, abs(bhDir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+        vec3 azimPerp = cross(bhDir, radPerp);
+        float lensT = smoothstep(bhHorizonR, bhLensOuter, bhBRay);
+        float bend = (1.0 - lensT) * 0.42;
+        float shear = sin(lensT * PI) * 0.09;
+        bgRay = normalize(r + radPerp * bend + azimPerp * shear);
+      }
+    }
+  }
+  vec3 bg = renderSpaceBackdrop(bgRay, d);
+  // Pure pitch-black core void inside Event Horizon so zero background leaks behind the Black Hole
+  if (uBlackHoleSphere.w > 1.0 && bhAlong > 0.0 && bhBRay < bhHorizonR) {
+    bg = vec3(0.0);
+  }
 
   // Real 3D analytical Central Star + 4 Planets + Rings (true depth-sorted!)
   float bestT = 1e18;
@@ -429,68 +458,35 @@ void main() {
   bool hitAny = false;
   bool hitOccluder = false;
 
-  // 0. Physical Central Star sphere & animated solar corona at [0,0,0]
+  // 0. Physical Central Star sphere & animated solar corona at [0,0,0] (Float32-safe perpendicular-offset intersection)
   vec3 starC = uStarSphere.xyz;
   float starR = uStarSphere.w;
   float starAlong = dot(starC, r);
   float starT = 1e18;
   if (starR > 1.0 && starAlong > 0.0) {
-    float sb = -starAlong;
-    float scTerm = dot(starC, starC) - starR * starR;
-    float sDisc = sb * sb - scTerm;
+    vec3 starPerp = starC - r * starAlong;
+    float sDisc = starR * starR - dot(starPerp, starPerp);
     if (sDisc > 0.0) {
-      float tHit = -sb - sqrt(sDisc);
+      float sSd = sqrt(sDisc);
+      float tHit = starAlong - sSd;
       if (tHit > 1.0) {
         starT = tHit;
-        planetCol = shadeStar(r * starT, starC, d);
+        vec3 hitOff = -(starPerp + r * sSd);
+        planetCol = shadeStar(hitOff, r, d);
         bestT = starT;
         hitAny = true;
       }
     }
     // Volumetric solar corona glow surrounding the physical star (3x softer halo & 1.5x softer glow in 3D Map [M]!)
-    float sOff = length(starC - r * starAlong);
+    float sOff = length(starPerp);
     float coronaR = starR * mix(2.45, 1.68, uMapMode);
     if (sOff < coronaR) {
       float cr = sat(1.0 - max(0.0, sOff - starR * 0.92) / (coronaR - starR * 0.92));
-      float prom = fbm3(normalize(r * starAlong - starC) * 4.5 + vec3(uTime * 0.22, -uTime * 0.14, 0.0));
+      float prom = fbm3(normalize(-starPerp + vec3(1e-5)) * 4.5 + vec3(uTime * 0.22, -uTime * 0.14, 0.0));
       float glow = pow(cr, 2.1) * (0.72 + 0.52 * prom) * mix(1.0, 0.333, uMapMode);
       bg += mix(uStarCorona, uStarCol, sat(cr * 1.2)) * shelf(glow * 1.15, 7.0, d);
       if (hitAny && bestT == starT) {
         planetCol += uStarCol * shelf(pow(cr, 3.0) * 0.25 * mix(1.0, 0.667, uMapMode), 4.0, d);
-      }
-    }
-  }
-
-  // 0B. Supermassive Black Hole Colossal Gravitational Lensing Halo & Event Horizon Shadow Void!
-  if (uBlackHoleSphere.w > 1.0) {
-    vec3 bhC = uBlackHoleSphere.xyz;
-    float bhR = uBlackHoleSphere.w;
-    float bhAlong = dot(bhC, r);
-    if (bhAlong > 0.0) {
-      vec3 perpV = r * bhAlong - bhC;
-      float bhOff = length(perpV);
-      float auraR = bhR * 3.6;
-      if (bhOff < auraR) {
-        float rn = bhOff / bhR;
-        vec3 pDir = normalize(perpV + vec3(1e-4, 0.0, 0.0));
-        float ang = atan(pDir.y, pDir.x);
-        float swirl = fbm3(pDir * 3.4 + vec3(uTime * 0.16, -uTime * 0.12, uTime * 0.10));
-        float shimmer = 0.5 + 0.5 * sin(ang * 4.0 - uTime * 1.35 + rn * 2.6 + swirl * 3.0);
-        // Velvety iridescent gold -> molten amber -> copper -> violet-crimson lensing halo surrounding pitch-black center!
-        vec3 colInner = vec3(1.00, 0.86, 0.44);
-        vec3 colMid = mix(vec3(0.96, 0.44, 0.08), vec3(1.00, 0.68, 0.20), shimmer);
-        vec3 colOuter = mix(vec3(0.56, 0.16, 0.08), vec3(0.46, 0.16, 0.36), 0.5 + 0.5 * cos(ang * 2.0 + uTime * 0.55));
-        float einsteinRing = exp(-pow((rn - 0.56) * 6.2, 2.0)) * (0.78 + 0.36 * shimmer);
-        float diskHalo = exp(-max(0.0, rn - 0.52) * 1.48) * smoothstep(0.28, 0.52, rn) * (0.46 + 0.44 * swirl);
-        float outerMist = pow(sat(1.0 - rn / 3.6), 2.2) * smoothstep(0.28, 0.72, rn) * (0.34 + 0.40 * swirl);
-        float arc = exp(-pow((rn - 1.32) * 5.8, 2.0)) * (0.35 + 0.65 * shimmer) * (0.5 + 0.5 * sin(ang * 2.0 - uTime * 0.85));
-        vec3 bhGlow = colInner * shelf(einsteinRing * 0.88, 7.0, d) * 0.68
-                    + colMid * shelf(diskHalo * 0.76, 7.0, d) * 0.52
-                    + colOuter * shelf(outerMist * 0.56, 6.0, d) * 0.44
-                    + vec3(1.0, 0.72, 0.30) * shelf(arc * 0.52, 5.0, d) * 0.36;
-        // Deep event-horizon gravitational shadow swallowing ALL bright nebula behind the core!
-        float voidSwallow = smoothstep(0.52, 0.25, rn);
-        bg = bg * (1.0 - voidSwallow * 0.995) + bhGlow * (1.0 - smoothstep(0.32, 0.20, rn));
       }
     }
   }
@@ -500,31 +496,34 @@ void main() {
     vec3 c = uPlanetSphere[i].xyz;
     float pRad = uPlanetSphere[i].w;
     float along = dot(c, r);
+    vec3 perp = c - r * along;
     if (along > 0.0) {
-      float off = length(c - r * along);
+      float off = length(perp);
       float haloR = pRad * 1.34;
       if (off < haloR && off > pRad * 0.88 && along < bestT) {
         float h = sat(1.0 - max(0.0, off - pRad) / (haloR - pRad));
-        vec3 pDir = normalize(r * along - c);
+        vec3 pDir = normalize(-perp + vec3(1e-5));
         float wisp = 0.72 + 0.38 * fbm3(pDir * 5.2 + vec3(uTime * 0.04, uPlanetSeed[i] * 0.1, -uTime * 0.03));
         bg += uPlanetAtmo[i] * shelf(h * h * 0.82 * wisp, 6.0, d);
       }
     }
 
-    float b = -dot(c, r);
-    float cTerm = dot(c, c) - pRad * pRad;
-    float disc = b * b - cTerm;
-    float sphereT = (disc > 0.0 && (-b - sqrt(disc)) > 1.0) ? (-b - sqrt(disc)) : 1e18;
+    float disc = pRad * pRad - dot(perp, perp);
+    float pSd = disc > 0.0 ? sqrt(disc) : 0.0;
+    float sphereT = (along > 0.0 && disc > 0.0 && (along - pSd) > 1.0) ? (along - pSd) : 1e18;
+    vec3 hitOff = -(perp + r * pSd);
 
     float ringT = 1e18;
     float ringMask = 0.0;
+    vec3 ringOff = vec3(0.0);
     if (uPlanetRing[i].w > 0.5) {
       vec3 rn = normalize(uPlanetRing[i].xyz);
       float denom = dot(r, rn);
       if (abs(denom) > 0.001) {
         float tR = dot(c, rn) / denom;
         if (tR > 1.0) {
-          float rr = length(r * tR - c) / pRad;
+          ringOff = r * (tR - along) - perp;
+          float rr = length(ringOff) / pRad;
           if (rr > 1.32 && rr < 2.28) {
             float bands = N(vec2(rr * 24.0, uPlanetSeed[i])) * 0.65 + N(vec2(rr * 64.0, 2.1)) * 0.35;
             if (bands > 0.38) {
@@ -537,16 +536,14 @@ void main() {
     }
 
     if (ringT < sphereT && ringT < bestT && ringMask > 0.05) {
-      vec3 rPos = r * ringT;
-      vec3 rCol = uPlanetRingCol[i] * (0.74 + 0.30 * sat(dot(normalize(rPos - c), normalize(uStarSphere.xyz - rPos)) + 0.5));
-      planetCol = sphereT < bestT ? mix(shadePlanet(i, r * sphereT, c, d), rCol, ringMask * 0.85) : mix(hitAny ? planetCol : bg, rCol, ringMask * 0.85);
+      vec3 rCol = uPlanetRingCol[i] * (0.74 + 0.30 * sat(dot(normalize(ringOff), normalize((uStarSphere.xyz - c) - ringOff)) + 0.5));
+      planetCol = sphereT < bestT ? mix(shadePlanet(i, hitOff, c, r, d), rCol, ringMask * 0.85) : mix(hitAny ? planetCol : bg, rCol, ringMask * 0.85);
       bestT = ringT; hitAny = true; hitOccluder = true;
     } else if (sphereT < bestT) {
-      planetCol = shadePlanet(i, r * sphereT, c, d);
+      planetCol = shadePlanet(i, hitOff, c, r, d);
       bestT = sphereT; hitAny = true; hitOccluder = true;
     } else if (ringT < bestT && ringMask > 0.05) {
-      vec3 rPos = r * ringT;
-      vec3 rCol = uPlanetRingCol[i] * (0.76 + 0.25 * sat(dot(normalize(rPos - c), normalize(uStarSphere.xyz - rPos)) + 0.4));
+      vec3 rCol = uPlanetRingCol[i] * (0.76 + 0.25 * sat(dot(normalize(ringOff), normalize((uStarSphere.xyz - c) - ringOff)) + 0.4));
       planetCol = mix(hitAny ? planetCol : bg, rCol, ringMask * 0.8);
       bestT = ringT; hitAny = true; hitOccluder = true;
     }
@@ -1756,7 +1753,7 @@ void main() {
   float r = length(vUv);
   if (r > 1.0) discard;
   // Smooth fade when flying through + gentle distance fade (zero hard clipping or striped cards!)
-  float prox = smoothstep(95.0, 440.0, vDist) * (1.0 - smoothstep(2600.0, 5200.0, vDist));
+  float prox = smoothstep(95.0, 440.0, vDist) * (1.0 - smoothstep(14000.0, 28000.0, vDist));
   if (prox < 0.01) discard;
   vec3 p = vSampleDir * 1.9 + vec3(vSeed * 1.37, vSeed * 0.73, vSeed * 2.11) + vec3(uTime * 0.015, -uTime * 0.008, 0.0);
   float wisp = noise3(p) * 0.62 + noise3(p * 2.3 + 4.7) * 0.38;
@@ -2258,14 +2255,12 @@ void main() {
       if (uBlackHoleObj > 0.5) {
         // Colossal Interstellar Gargantua 28-shell swirling luminous accretion disk!
         // Compute exact sightline impact parameter bRay from Black Hole center uObjRelPos:
-        // guarantees the central pitch-black Event Horizon void (R ~ 9,711m) stays 100% sharp & jet-black!
+        // discard everything inside bRay < 10900.0 so the central Event Horizon disk stays 100% uninterrupted pitch-black void!
         vec3 rayD = normalize(vRelPos);
         float tClosest = dot(uObjRelPos, rayD);
         float bRay = length(uObjRelPos - rayD * tClosest);
-        float voidCut = smoothstep(9400.0, 11300.0, bRay);
-        // Optional whisper-thin equatorial plasma streak across the front of the void (only 16% max opacity!)
-        float eqStreak = exp(-abs(vLocalPos.y) / 1400.0) * smoothstep(10500.0, 16000.0, length(vLocalPos.xz)) * 0.16;
-        float holeMask = max(voidCut, eqStreak * step(0.0, dot(vRelPos - uObjRelPos, -rayD)));
+        if (bRay < 10900.0) discard;
+        float holeMask = smoothstep(10900.0, 12600.0, bRay);
         if (holeMask < 0.02) discard;
 
         float radDist = length(vLocalPos.xz);
@@ -2354,11 +2349,11 @@ void main() {
       float bhPulse = 0.78 + 0.26 * sin(uTime * 2.4 + vLocalPos.x * 0.002 + vLocalPos.z * 0.002);
       c = mix(vec3(1.0, 0.54, 0.12), vec3(1.0, 0.88, 0.44), bhPulse) * bhPulse;
     } else if (length(uEmissiveFactor) > 0.05) {
-      float tightRim = pow(1.0 - ndvBh, 10.5);
-      float haloRim = pow(1.0 - ndvBh, 5.8) * 0.46;
+      // PhotonRing: pure pitch-black interior, razor-thin grazing rim ONLY at silhouette edge!
+      float tightRim = pow(1.0 - ndvBh, 18.0) * 1.4;
       float sh = 0.86 + 0.14 * sin(atan(vLocalPos.y, vLocalPos.x) * 4.0 - uTime * 2.4);
-      vec3 ringCol = mix(vec3(1.0, 0.50, 0.08), vec3(1.0, 0.96, 0.78), sat(tightRim * 2.2));
-      c = ringCol * (haloRim + tightRim * 2.05) * sh;
+      vec3 ringCol = mix(vec3(1.0, 0.50, 0.08), vec3(1.0, 0.96, 0.78), sat(tightRim));
+      c = ringCol * tightRim * sh;
     } else {
       c = vec3(0.0);
     }
@@ -2431,13 +2426,11 @@ void main() {
         float bhPulse = 0.78 + 0.26 * sin(uTime * 2.4 + vLocalPos.x * 0.002 + vLocalPos.z * 0.002);
         c = mix(vec3(1.0, 0.54, 0.12), vec3(1.0, 0.88, 0.44), bhPulse) * bhPulse;
       } else {
-        // PhotonRing enclosing EventHorizon: absolute pitch-black abyss in center,
-        // razor-sharp blazing golden-white Einstein photon ring ONLY at the grazing edge!
-        float rim = pow(1.0 - ndvBh, 5.4);
-        float tightRim = pow(1.0 - ndvBh, 11.0);
+        // PhotonRing enclosing EventHorizon: pure pitch-black interior, razor-thin grazing rim ONLY!
+        float tightRim = pow(1.0 - ndvBh, 18.0) * 1.4;
         float sh = 0.85 + 0.15 * sin(atan(vLocalPos.y, vLocalPos.x) * 4.0 - uTime * 2.2);
-        vec3 ringCol = mix(vec3(1.0, 0.56, 0.12), vec3(1.0, 0.97, 0.82), sat(tightRim * 1.8));
-        c = ringCol * (rim * 0.78 + tightRim * 1.55) * sh;
+        vec3 ringCol = mix(vec3(1.0, 0.56, 0.12), vec3(1.0, 0.97, 0.82), sat(tightRim));
+        c = ringCol * tightRim * sh;
       }
     } else {
       c += uEmissiveFactor * (uHangarMode > 0.5 ? 1.85 : 1.18) * emGain;
@@ -2573,8 +2566,8 @@ void main() {
   vNorm = normalize(uObjBasis * aNorm);
   vAxis = normalize(uObjBasis[2]);
   vCore = aCore;
-  // Normalize along [-1.72 .. +1.18] -> 0 at trailing motion-blur wake, 1 at hot tip!
-  vAlong = clamp((aPos.z + 1.72) / 2.90, 0.0, 1.0);
+  // Normalize along [-1.25 .. +0.95] -> 0 at trailing motion-blur wake, 1 at hot tip!
+  vAlong = clamp((aPos.z + 1.25) / 2.20, 0.0, 1.0);
   vec3 v = vec3(dot(wp, uCamMat[0]), dot(wp, uCamMat[1]), dot(wp, uCamMat[2]));
   float aspect = uDisplaySize.y / max(1.0, uDisplaySize.x);
   gl_Position = vec4(v.x * uFocal * 2.0 * aspect, v.y * uFocal * 2.0 + (1.0 - uCy * 2.0) * v.z, v.z - 0.7, v.z);

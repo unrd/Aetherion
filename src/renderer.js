@@ -8,13 +8,13 @@
 //  - Dusk-Sim Instanced Pixel Particles (missile smoke trails, fireballs, rings, sparks)
 // ============================================================================
 
-import { BIOME_RAMPS, QUALITY_PRESETS } from './data.js';
+import { BIOME_RAMPS, getVenatorBasis, QUALITY_PRESETS } from './data.js';
 import {
   buildKnollLut, buildYliluomaLut, getPaletteUniformArray,
 } from './dither-lut.js';
 import { loadAllGlbAssets, loadLazyGlb } from './glb-loader.js';
 import {
-  clamp, dot, flattenMat3, len, lookBasis, ma, mix, mod, rng, rotateMat3, sub, unit, X_AXIS, Y_AXIS,
+  clamp, dot, flattenMat3, len, lookBasis, ma, mix, mod, rng, rotateMat3, sub, unit, X_AXIS, Y_AXIS, yawPitchRoll,
 } from './math.js';
 import {
   buildAeroBuoy, buildAirPort, buildAsteroid, buildBlackBox,
@@ -82,6 +82,7 @@ export class AetherionRenderer {
     this.hangarPromise = null;
     this.loadProgress = 0.05;
     this.loadLabel = 'ИНИЦИАЛИЗАЦИЯ WEBGL 2';
+    this.assetLoadError = null;
     this.allAssetsReady = false;
     this.onAssetProgress = null;
 
@@ -320,52 +321,7 @@ export class AetherionRenderer {
     };
 
     this.modelsUpgraded = false;
-    let hiResDone = 0;
-    let glbFrac = 0;
-    const reportProg = (label) => {
-      this.loadProgress = clamp(0.10 + hiResDone * 0.25 + glbFrac * 0.65, 0.05, 1.0);
-      if (label) this.loadLabel = label;
-      if (this.onAssetProgress) this.onAssetProgress(this.loadProgress, this.loadLabel);
-    };
-
-    this.modelsReadyPromise = loadHiResModels()
-      .then((models) => {
-        if (models) this.upgradeMeshes(models);
-        hiResDone = 1;
-        reportProg('МОДЕЛИ СЕКТОРА ГОТОВЫ');
-        return models;
-      })
-      .catch((err) => {
-        console.warn('[Aetherion] HI-RES model upgrade skipped (using procedural fallback):', err);
-        hiResDone = 1;
-        reportProg();
-        return null;
-      });
-    this.modelsReady = this.modelsReadyPromise;
-
-    this.glbReadyPromise = loadAllGlbAssets(this.gl, (frac, label) => {
-      glbFrac = frac;
-      reportProg(label);
-    }).then((loaded) => {
-      Object.assign(this.glb, loaded || {});
-      glbFrac = 1;
-      reportProg('СИСТЕМЫ ГОТОВЫ');
-      return this.glb;
-    }).catch((err) => {
-      console.warn('[Aetherion] GLB asset load skipped:', err);
-      glbFrac = 1;
-      reportProg('СИСТЕМЫ ГОТОВЫ');
-      return {};
-    });
-
-    this.allAssetsReadyPromise = Promise.all([this.modelsReadyPromise, this.glbReadyPromise]).then(() => {
-      this.loadProgress = 1.0;
-      this.loadLabel = 'СИСТЕМЫ ГОТОВЫ';
-      this.allAssetsReady = true;
-      if (this.onAssetProgress) this.onAssetProgress(1.0, this.loadLabel);
-      // Quietly pre-decode the 3D Station Hangar in the background once startup completes!
-      setTimeout(() => this.ensureHangarLoaded(), 700);
-    });
+    this._startAssetPreload();
 
     // Upload crisp 3D laser bolt geometry (7 floats/vert) & hangar bay barrier quad (5 floats/vert)
     const gl = this.gl;
@@ -392,9 +348,76 @@ export class AetherionRenderer {
     gl.bindVertexArray(null);
   }
 
-  ensureLazyGlb(key) {
-    if (!key) return Promise.resolve(null);
-    if (this.glb[key]) return Promise.resolve(this.glb[key]);
+  _startAssetPreload() {
+    this.assetLoadError = null;
+    this.allAssetsReady = false;
+    this.loadProgress = 0.05;
+    this.loadLabel = 'ПОДГОТОВКА К ЗАГРУЗКЕ 3D-АССЕТОВ';
+    let hiResDone = 0;
+    let glbFrac = 0;
+    const reportProg = (label, errMsg = null) => {
+      this.loadProgress = clamp(0.05 + hiResDone * 0.12 + glbFrac * 0.83, 0.05, 1.0);
+      if (label) this.loadLabel = label;
+      if (this.onAssetProgress) this.onAssetProgress(this.loadProgress, this.loadLabel, errMsg);
+    };
+
+    this.modelsReadyPromise = loadHiResModels()
+      .then((models) => {
+        if (!models) throw new Error('Не удалось загрузить 3D-модели');
+        this.upgradeMeshes(models);
+        hiResDone = 1;
+        reportProg('МОДЕЛИ СЕКТОРА ГОТОВЫ');
+        return models;
+      });
+    this.modelsReady = this.modelsReadyPromise;
+
+    this.glbReadyPromise = loadAllGlbAssets(this.gl, (frac, label) => {
+      glbFrac = frac;
+      reportProg(label);
+    }).then((loaded) => {
+      Object.assign(this.glb, loaded || {});
+      glbFrac = 1;
+      reportProg('СИСТЕМЫ ГОТОВЫ');
+      return this.glb;
+    });
+
+    const fontsReady = (typeof document !== 'undefined' && document.fonts?.ready)
+      ? document.fonts.ready
+      : Promise.resolve();
+
+    this.allAssetsReadyPromise = Promise.all([
+      this.modelsReadyPromise,
+      this.glbReadyPromise,
+      fontsReady,
+    ]).then(() => {
+      this.assetLoadError = null;
+      this.loadProgress = 1.0;
+      this.loadLabel = 'СИСТЕМЫ ГОТОВЫ';
+      this.allAssetsReady = true;
+      if (this.onAssetProgress) this.onAssetProgress(1.0, this.loadLabel, null);
+    }).catch((err) => {
+      const msg = err?.message || String(err) || 'Сбой загрузки ресурсов';
+      this.assetLoadError = msg;
+      this.allAssetsReady = false;
+      this.loadLabel = 'ОШИБКА ЗАГРУЗКИ АССЕТОВ';
+      console.error('[Aetherion] Asset preload failed:', err);
+      if (this.onAssetProgress) this.onAssetProgress(this.loadProgress, this.loadLabel, msg);
+    });
+
+    return this.allAssetsReadyPromise;
+  }
+
+  retryAllAssets() {
+    return this._startAssetPreload();
+  }
+
+  async ensureLazyGlb(key) {
+    if (!key) return null;
+    if (this.glb[key]) return this.glb[key];
+    if (this.glbReadyPromise && !this.allAssetsReady && !this.assetLoadError) {
+      await this.glbReadyPromise.catch(() => null);
+      if (this.glb[key]) return this.glb[key];
+    }
     if (this.lazyPromises[key]) return this.lazyPromises[key];
     this.lazyPromises[key] = loadLazyGlb(this.gl, key)
       .then((model) => {
@@ -567,13 +590,14 @@ export class AetherionRenderer {
   }
 
   _emitStationBeacons(list, relPos, basis, style, dist) {
-    if (dist > 36000) return;
+    if (dist > 240000) return;
+    const s = style === 'nimbus' ? 1.0 : (style === 'venator' ? 10.0 : 15.0);
     const push = (lx, ly, lz, size, col, pulse) => {
       if (list.length >= this.maxBeacons) return;
-      const wp = ma(relPos, rotateMat3(basis, [lx, ly, lz]), 1);
-      list.push({ pos: wp, size, col, pulse });
+      const wp = ma(relPos, rotateMat3(basis, [lx * s, ly * s, lz * s]), 1);
+      list.push({ pos: wp, size: size * s, col, pulse });
     };
-    const sizeScale = clamp(1.0 + dist * 0.00018, 1.0, 4.2);
+    const sizeScale = clamp(1.0 + dist * 0.000025, 1.0, 3.6);
 
     if (style === 'gangut') {
       // Rich contour, warm dock-window illumination & prominent blinking red/cyan lights around Gangut Space Hub!
@@ -647,28 +671,32 @@ export class AetherionRenderer {
       push(0, 286, 0, 20.0 * sizeScale, [1.0, 0.18, 0.14], -0.04);
       push(0, -280, 0, 18.0 * sizeScale, [0.36, 0.88, 1.0], -0.54);
     } else if (style === 'venator') {
-      // Venator-class Star Destroyer: twin bridge towers + distinct gently blinking crimson stern & upper mast beacons!
-      push(-44, 156, -240, 14.0 * sizeScale, [0.92, 0.97, 1.0], 0.15);
-      push(44, 156, -240, 14.0 * sizeScale, [0.92, 0.97, 1.0], 0.45);
-      // Distinct blinking red navigation beacons on top bridge spires & upper dorsal stern!
-      push(-44, 186, -242, 17.5 * sizeScale, [1.0, 0.16, 0.12], -0.12);
-      push(44, 186, -242, 17.5 * sizeScale, [1.0, 0.16, 0.12], -0.62);
-      push(0, 118, -468, 22.0 * sizeScale, [1.0, 0.14, 0.10], -0.35);
-      push(0, 74, -528, 18.5 * sizeScale, [1.0, 0.18, 0.12], -0.82);
-      // Wedge prow & flank running beacons (port crimson / starboard emerald-cyan)
+      // Venator-class Star Destroyer (measured local XZ yaw/pitch hull bounds in 1/10 scale):
+      // Twin command bridge towers & main dorsal crest
+      push(-1, 108, -229, 13.0 * sizeScale, [0.92, 0.97, 1.0], 0.15);
+      push(20, 106, -200, 13.0 * sizeScale, [0.92, 0.97, 1.0], 0.45);
+      // Distinct blinking red navigation strobes on bridge spires, dorsal crest & stern!
+      push(-1, 121, -229, 17.5 * sizeScale, [1.0, 0.16, 0.12], -0.12);
+      push(20, 120, -200, 17.5 * sizeScale, [1.0, 0.16, 0.12], -0.62);
+      push(11, 124, -202, 16.0 * sizeScale, [1.0, 0.16, 0.12], -0.38);
+      push(-39, -40, -505, 21.0 * sizeScale, [1.0, 0.14, 0.10], -0.35);
+      push(-39, -85, -512, 18.5 * sizeScale, [1.0, 0.18, 0.12], -0.82);
+      // Prow tip strobe
+      push(143, 8, 510, 15.0 * sizeScale, [0.95, 0.99, 1.0], -0.05);
+      // Port wedge edge (prow [143,6,511] -> port wingtip [-252,-38,-246]) & starboard wedge edge (-> [252,-34,144])
       for (let i = 0; i < 6; i++) {
-        const t = i / 5;
-        const z = mix(480, -340, t);
-        const x = mix(52, 326, t);
-        push(-x, 12, z, 11.0 * sizeScale, [1.0, 0.26, 0.18], i % 2 === 0 ? -(0.1 + i * 0.16) : 0.3);
-        push(x, 12, z, 11.0 * sizeScale, [0.32, 0.92, 1.0], i % 2 === 0 ? -(0.35 + i * 0.16) : 0.6);
+        const t = (i + 0.5) / 6;
+        push(mix(143, -252, t), mix(6, -38, t), mix(511, -246, t), 11.0 * sizeScale, [1.0, 0.26, 0.18], i % 2 === 0 ? -(0.1 + i * 0.16) : 0.3);
+        push(mix(143, 252, t), mix(6, -34, t), mix(511, 144, t), 11.0 * sizeScale, [0.32, 0.92, 1.0], i % 2 === 0 ? -(0.35 + i * 0.16) : 0.6);
       }
-      // Dorsal flight-deck strip & glowing aft engine bank
+      // Dorsal flight-deck strip along angled hull centerline
       for (let i = 0; i < 4; i++) {
-        push(0, 48, 360 - i * 145, 9.5 * sizeScale, [1.0, 0.82, 0.40], 0.12 + i * 0.2);
+        const t = i / 3;
+        push(mix(132, 52, t), mix(22, 28, t), mix(420, -40, t), 9.5 * sizeScale, [1.0, 0.82, 0.40], 0.12 + i * 0.2);
       }
-      for (const [ex, ey] of [[-128, -14], [-64, -10], [64, -10], [128, -14], [-96, 26], [96, 26]]) {
-        push(ex, ey, -532, 24.0 * sizeScale, [0.34, 0.82, 1.0], 0.4 + ex * 0.01);
+      // Glowing aft thruster bank along stern (z = -512, x in [-98..+23], y in [-115..-52])
+      for (const [ex, ey] of [[-82, -96], [-52, -92], [-22, -88], [8, -84], [-68, -64], [-8, -58]]) {
+        push(ex, ey, -512, 24.0 * sizeScale, [0.34, 0.82, 1.0], 0.4 + ex * 0.01);
       }
     }
   }
@@ -1099,7 +1127,7 @@ export class AetherionRenderer {
       skyPlanets = [], surfaceBlasts = [],
       drones, npcs = [], ambientTraffic = [], boss = null,
       aeroBuoys = [], airPort = null, blackBoxes = [],
-      asteroids, spaceClouds, debris, projectiles, missiles = [],
+      asteroids, spaceClouds, debris, abandonedDebris = [], projectiles, missiles = [],
       particles = [], ionTrails = [[], []], speedLines,
     } = scene;
     const inHangar = !!(hangarState && hangarState.active);
@@ -1295,7 +1323,7 @@ export class AetherionRenderer {
       for (const cl of spaceClouds) {
         const rel = sub(cl.pos, cam.pos);
         const d = len(rel);
-        if (d > 5200 || d < 85) continue;
+        if (d > 28000 || d < 85) continue;
         if (dot(rel, fwd) < -cl.radius) continue;
         const k = nc * 8;
         cBuf[k] = rel[0]; cBuf[k + 1] = rel[1]; cBuf[k + 2] = rel[2]; cBuf[k + 3] = cl.radius;
@@ -1462,56 +1490,140 @@ export class AetherionRenderer {
         }
 
         // Helper to draw any orbital station GLB (Gangut, ISF, Kryon, Outer Relay) + glowing contour beacons!
-        const drawOrbitalStation = (stObj) => {
+        // Distant mega-structures (> 20km) use distance-scaled nearPlane in a pre-clear pass to eliminate 24-bit z-fighting
+        // at 50-240 km without clipping foreground ships/asteroids/bolts!
+        const DISTANT_GLB_THRESHOLD = 20000;
+        const distantTasks = [];
+        const queueOrDrawStation = (stObj, drawDistantPass) => {
           if (!stObj) return;
           const stRel = sub(stObj.pos, cam.pos);
           const stDist = len(stRel);
-          if (stDist >= 32000) return;
+          if (stDist >= 240000) return;
+          const isDistant = stDist > DISTANT_GLB_THRESHOLD;
+          if (isDistant && !drawDistantPass) {
+            distantTasks.push({ dist: stDist, fn: () => queueOrDrawStation(stObj, true) });
+            return;
+          }
           const rot = time * 0.024;
           const cr = Math.cos(rot), sr = Math.sin(rot);
           const stBasis = [[cr, 0, -sr], [0, 1, 0], [sr, 0, cr]];
           const glbModel = (stObj.glbKey && this.glb[stObj.glbKey]) || (stObj.useGangutHub && this.glb.gangutHub);
           if (glbModel) {
             this._drawGlbModel(glbModel, stRel, stBasis, 1.0, cam, sys, time, liveSunDir, {
+              nearPlane: isDistant ? Math.max(0.35, stDist * 0.004) : 0.35,
               useTag: false,
               stationFill: true,
             });
             this._useCommon(this.progMesh, cam, sys, time, liveSunDir);
-          } else if (stDist < 18000) {
-            this._drawSingleMesh(this.meshes.station, stRel, stBasis, 1.0, {
+          } else if (stDist < 180000) {
+            this._drawSingleMesh(this.meshes.station, stRel, stBasis, 15.0, {
               useTag: stDist < 2400,
             });
           }
-          this._emitStationBeacons(frameBeacons, stRel, stBasis, stObj.beaconStyle || (stObj.useGangutHub ? 'gangut' : 'isf'), stDist);
+          if (!drawDistantPass || isDistant) {
+            this._emitStationBeacons(frameBeacons, stRel, stBasis, stObj.beaconStyle || (stObj.useGangutHub ? 'gangut' : 'isf'), stDist);
+          }
         };
 
-        if (sys.station) drawOrbitalStation(sys.station);
-        if (Array.isArray(sys.extraStations)) {
-          for (const exSt of sys.extraStations) drawOrbitalStation(exSt);
-        }
-
-        if (sys.venator && this.glb.venatorDestroyer) {
-          const vRel = sub(sys.venator.pos, cam.pos);
-          const vDist = len(vRel);
-          if (vDist < 65000) {
-            // Orient Venator majestically overlooking the Black Hole at slight heroic angle!
-            const toBh = unit(sub(sys.blackHole ? sys.blackHole.pos : [0, 0, 0], sys.venator.pos));
-            const vFwd = unit([toBh[0] * 0.86 - 0.50, -0.06, toBh[2] * 0.86 - 0.22]);
-            const vBasis = lookBasis(vFwd, Y_AXIS);
-            this._drawGlbModel(this.glb.venatorDestroyer, vRel, vBasis, 1.0, cam, sys, time, liveSunDir, {
+        const queueOrDrawAbandoned = (drawDistantPass) => {
+          const ab = sys.abandonedStation;
+          if (!ab || !Array.isArray(this.glb.abandonedStationParts)) return;
+          const abCenterDist = len(sub(ab.pos, cam.pos));
+          if (abCenterDist >= 240000) return;
+          const isDistant = abCenterDist > DISTANT_GLB_THRESHOLD;
+          if (isDistant && !drawDistantPass) {
+            distantTasks.push({ dist: abCenterDist, fn: () => queueOrDrawAbandoned(true) });
+            return;
+          }
+          const partsDef = ab.parts || [];
+          const glbParts = this.glb.abandonedStationParts;
+          const partEntries = [];
+          for (let i = 0; i < glbParts.length; i++) {
+            const partModel = glbParts[i];
+            if (!partModel) continue;
+            const pd = partsDef[i] || { offset: [0, 0, 0], rot: [0, 0, 0], driftAmp: 30, driftFreq: 0.15, phase: i };
+            const floatY = Math.sin(time * (pd.driftFreq || 0.15) + (pd.phase || 0)) * (pd.driftAmp || 30);
+            const worldPos = [
+              ab.pos[0] + (pd.offset?.[0] || 0),
+              ab.pos[1] + (pd.offset?.[1] || 0) + floatY,
+              ab.pos[2] + (pd.offset?.[2] || 0),
+            ];
+            const pRel = sub(worldPos, cam.pos);
+            const pDist = len(pRel);
+            if (pDist >= 240000) continue;
+            const rot = pd.rot || [0, 0, 0];
+            const pBasis = yawPitchRoll(rot[1] || 0, rot[0] || 0, rot[2] || 0);
+            partEntries.push({ i, partModel, pRel, pDist, pBasis });
+          }
+          if (isDistant) partEntries.sort((a, b) => b.pDist - a.pDist);
+          for (const pe of partEntries) {
+            this._drawGlbModel(pe.partModel, pe.pRel, pe.pBasis, 1.0, cam, sys, time, liveSunDir, {
+              nearPlane: isDistant ? Math.max(0.35, pe.pDist * 0.004) : 0.35,
               useTag: false,
               stationFill: true,
             });
-            this._useCommon(this.progMesh, cam, sys, time, liveSunDir);
+            // Dim flickering emergency red strobes on 3 of the 7 abandoned fragments
+            if ((pe.i === 0 || pe.i === 2 || pe.i === 5) && frameBeacons.length < this.maxBeacons) {
+              const flicker = 0.65 + 0.35 * Math.sin(time * 9.5 + pe.i * 2.1);
+              const sz = clamp(1.0 + pe.pDist * 0.000025, 1.0, 3.6) * 195 * flicker;
+              frameBeacons.push({
+                pos: ma(pe.pRel, rotateMat3(pe.pBasis, [0, 320, 0]), 1),
+                size: sz,
+                col: [0.85, 0.14, 0.10],
+                pulse: -(0.12 + pe.i * 0.23),
+              });
+              frameBeacons.push({
+                pos: ma(pe.pRel, rotateMat3(pe.pBasis, [260, -180, 140]), 1),
+                size: sz * 0.72,
+                col: [0.72, 0.22, 0.10],
+                pulse: -(0.48 + pe.i * 0.19),
+              });
+            }
+          }
+          this._useCommon(this.progMesh, cam, sys, time, liveSunDir);
+        };
+
+        const queueOrDrawVenator = (drawDistantPass) => {
+          if (!sys.venator || !this.glb.venatorDestroyer) return;
+          const vRel = sub(sys.venator.pos, cam.pos);
+          const vDist = len(vRel);
+          if (vDist >= 420000) return;
+          const isDistant = vDist > DISTANT_GLB_THRESHOLD;
+          if (isDistant && !drawDistantPass) {
+            distantTasks.push({ dist: vDist, fn: () => queueOrDrawVenator(true) });
+            return;
+          }
+          const vBasis = getVenatorBasis(sys);
+          this._drawGlbModel(this.glb.venatorDestroyer, vRel, vBasis, 1.0, cam, sys, time, liveSunDir, {
+            nearPlane: isDistant ? Math.max(0.35, vDist * 0.004) : 0.35,
+            useTag: false,
+            stationFill: true,
+          });
+          this._useCommon(this.progMesh, cam, sys, time, liveSunDir);
+          if (!drawDistantPass || isDistant) {
             this._emitStationBeacons(frameBeacons, vRel, vBasis, 'venator', vDist);
           }
+        };
+
+        if (sys.station) queueOrDrawStation(sys.station, false);
+        if (Array.isArray(sys.extraStations)) {
+          for (const exSt of sys.extraStations) queueOrDrawStation(exSt, false);
+        }
+        queueOrDrawAbandoned(false);
+        queueOrDrawVenator(false);
+
+        if (distantTasks.length > 0) {
+          distantTasks.sort((a, b) => b.dist - a.dist);
+          for (const task of distantTasks) task.fn();
+          gl.clear(gl.DEPTH_BUFFER_BIT);
+          this._useCommon(this.progMesh, cam, sys, time, liveSunDir);
         }
 
         // Non-interactive Ambient Space LOD Traffic (arriving/departing stations & cruising space lanes!)
         for (const tr of ambientTraffic) {
           const rel = sub(tr.pos, cam.pos);
           const dTr = len(rel);
-          if (dTr > 12000) continue;
+          if (dTr > 28000) continue;
           const m = tr.kind === 'freighter' ? this.meshes.freighter
             : tr.kind === 'corvette' ? this.meshes.corvette
               : this.meshes.scout;
@@ -1522,7 +1634,7 @@ export class AetherionRenderer {
           if (!npc.alive) continue;
           const rel = sub(npc.pos, cam.pos);
           const dNpc = len(rel);
-          if (dNpc > 9000) continue;
+          if (dNpc > 14000) continue;
           const m = npc.kind === 'freighter' ? this.meshes.freighter
             : npc.kind === 'corvette' ? this.meshes.corvette
               : this.meshes.scout;
@@ -1578,7 +1690,7 @@ export class AetherionRenderer {
           for (const a of asteroids) {
             if (!a.alive) continue;
             const rel = sub(a.pos, cam.pos);
-            if (len(rel) > 6500) continue;
+            if (len(rel) > 18000) continue;
             const v = a.variant !== undefined ? (a.variant % 3) : (Math.floor(Math.abs(a.rot) * 1000) % 3);
             const n = counts[v];
             const buf = bufs[v];
@@ -1588,7 +1700,32 @@ export class AetherionRenderer {
           }
           for (let v = 0; v < 3; v++) {
             if (counts[v] > 0) {
-              this._drawInstancedMesh(this.meshes.asteroids[v], bufs[v], counts[v], { fadeDist: 5800 });
+              this._drawInstancedMesh(this.meshes.asteroids[v], bufs[v], counts[v], { fadeDist: 17000 });
+            }
+          }
+        }
+        // Structural debris chunks drifting around abandoned station «Эреб-7»
+        if (abandonedDebris.length) {
+          for (const db of abandonedDebris) {
+            if (db.alive === false) continue;
+            const rel = sub(db.pos, cam.pos);
+            const dDb = len(rel);
+            if (dDb > 18000) continue;
+            const idx = Math.abs(db.partIdx || 0);
+            const partList = db.kind === 'boss'
+              ? (this.meshes.bosses[db.archetypeId || 'bastion']?.parts || this.meshes.bossParts)
+              : db.kind === 'ship'
+                ? this.meshes.shipParts
+                : this.meshes.droneParts;
+            const mesh = db.kind === 'asteroid'
+              ? this.meshes.asteroids[idx % this.meshes.asteroids.length]
+              : partList[idx % partList.length]?.mesh;
+            if (mesh) {
+              const basis = db.basis || yawPitchRoll(db.rot || 0, db.pitch || 0, db.roll || 0);
+              this._drawSingleMesh(mesh, rel, basis, db.scale || 1.0, {
+                useTag: false,
+                charred: db.charred ?? 0.35,
+              });
             }
           }
         }
@@ -1663,7 +1800,7 @@ export class AetherionRenderer {
         if (!dr.alive) continue;
         const rel = sub(dr.pos, cam.pos);
         const dDr = len(rel);
-        if (dDr > 2800) continue;
+        if (dDr > 14000) continue;
         const kind = dr.kind || dr.enemyClass || 'raider';
         const dMesh = (kind === 'interceptor' || kind === 'pirate_interceptor')
           ? (this.meshes.pirate_interceptor || this.meshes.interceptor)
@@ -1804,23 +1941,28 @@ export class AetherionRenderer {
       }
     }
 
-    // Vibrant Colorful Volumetric Plumes on Ambient Space & Planetary Sky Traffic!
+    // Tight subtle volumetric engine nozzles on Ambient Space & Planetary Sky Traffic (alpha <= 0.45, no firefly trails!)
     if (warpAmount < 0.45 && galaxyMode < 0.5 && ambientTraffic.length) {
       for (const tr of ambientTraffic) {
         const rel = mode === 'surface' ? wrapRel(tr.pos[0], tr.pos[1], tr.pos[2]) : sub(tr.pos, cam.pos);
         const dTr = len(rel);
-        if (dTr > (mode === 'surface' ? 3400 : 9500)) continue;
+        if (dTr > (mode === 'surface' ? 3400 : 18000)) continue;
         const sc = tr.scale || 1.0;
         const pCol = tr.trailCol || [0.36, 0.88, 1.0];
         const pCore = [Math.min(1, pCol[0] * 0.45 + 0.58), Math.min(1, pCol[1] * 0.45 + 0.58), Math.min(1, pCol[2] * 0.45 + 0.58)];
-        if (tr.kind === 'corvette') {
+        if (tr.kind === 'freighter') {
+          for (const [ex, ey] of [[-11, 5.5], [11, 5.5], [-11, -5.5], [11, -5.5]]) {
+            const p = ma(rel, rotateMat3(tr.basis, [ex * sc, ey * sc, -76.5 * sc]), 1);
+            this._drawVolumetricPlume(p, tr.basis, 5.2 * sc, 16.0 * sc, pCol, pCore, 0.42);
+          }
+        } else if (tr.kind === 'corvette') {
           for (const s of [-1, 1]) {
             const p = ma(rel, rotateMat3(tr.basis, [s * 4.5 * sc, 0, -14.0 * sc]), 1);
-            this._drawVolumetricPlume(p, tr.basis, 2.2 * sc, 11.0 * sc, pCol, pCore, 0.84);
+            this._drawVolumetricPlume(p, tr.basis, 1.6 * sc, 5.8 * sc, pCol, pCore, 0.44);
           }
         } else {
           const p = ma(rel, rotateMat3(tr.basis, [0, 0, -5.8 * sc]), 1);
-          this._drawVolumetricPlume(p, tr.basis, 1.15 * sc, 6.4 * sc, pCol, pCore, 0.90);
+          this._drawVolumetricPlume(p, tr.basis, 0.85 * sc, 3.4 * sc, pCol, pCore, 0.44);
         }
       }
     }
@@ -1888,25 +2030,7 @@ export class AetherionRenderer {
     }
 
     // Note: Projectiles now render as crisp non-pixelated 3D volumetric energy bolts in Pass 7!
-
-    // Colorful delicate engine contrails trailing behind ambient space & planetary ships!
-    if (warpAmount < 0.45 && galaxyMode < 0.5 && ambientTraffic.length) {
-      for (const tr of ambientTraffic) {
-        const pts = tr.trail;
-        if (!pts || pts.length < 2) continue;
-        const col = tr.trailCol || [0.38, 0.88, 1.0];
-        const wBase = tr.kind === 'corvette' ? 1.15 : 0.62;
-        for (let i = 0; i + 1 < pts.length; i++) {
-          const p0 = pts[i], p1 = pts[i + 1];
-          const a0 = i / (pts.length - 1);
-          const a1 = (i + 1) / (pts.length - 1);
-          const r0 = mode === 'surface' ? wrapRel(p0[0], p0[1], p0[2]) : sub(p0, cam.pos);
-          const r1 = mode === 'surface' ? wrapRel(p1[0], p1[1], p1[2]) : sub(p1, cam.pos);
-          if (len(sub(r1, r0)) > 260) continue;
-          this._pushFxQuad(r0, r1, wBase * a0, wBase * a1, col, a0 * 0.42, a1 * 0.42, camR, camU);
-        }
-      }
-    }
+    // Ambient traffic uses real 3D ships with tight engine nozzles only (no detached trail ribbons/fireflies).
 
     for (const sl of speedLines) {
       if (sl.alpha < 0.02) continue;
@@ -2115,7 +2239,9 @@ export class AetherionRenderer {
         if (!pr.alive) continue;
         const pRel = sub(pr.pos, cam.pos);
         const dP = len(pRel);
-        if (dP > 2800 || dot(pRel, cam.basis[2]) < (cam.isCockpit ? 4.5 : 1.5)) continue;
+        const latX = Math.abs(dot(pRel, cam.basis[0]));
+        const minZ = cam.isCockpit ? (latX > 1.5 ? 0.4 : 2.0) : 1.5;
+        if (dP > 2800 || dot(pRel, cam.basis[2]) < minZ) continue;
         const dir = unit(pr.vel);
         const upRef = Math.abs(dir[1]) > 0.95 ? X_AXIS : Y_AXIS;
         const bBasis = lookBasis(dir, upRef);
@@ -2125,13 +2251,12 @@ export class AetherionRenderer {
         const core = pr.faction === 'ally' ? [0.92, 1.0, 0.96]
           : pr.fromPlayer ? [0.98, 1.0, 1.0]
             : [1.0, 0.94, 0.76];
-        const distBoost = 1.0 + clamp(dP / 340.0, 0.0, 1.45);
-        const fullHalfLen = (pr.fromPlayer ? 6.2 : 5.4) * (1.0 + clamp(dP / 650.0, 0.0, 0.65));
+        const fullHalfLen = (pr.fromPlayer ? 2.6 : 2.2) * (1.0 + clamp(dP / 900.0, 0.0, 0.35));
         // Unfurl smoothly out of the muzzle so the trailing wake NEVER reaches behind the wingtips or camera!
-        const maxBack = pr.dist !== undefined ? Math.max(1.2, pr.dist * 0.45) : fullHalfLen;
+        const maxBack = pr.dist !== undefined ? Math.max(0.8, pr.dist * 0.45) : fullHalfLen;
         const halfLen = Math.min(fullHalfLen, maxBack);
         const midRel = ma(pRel, dir, -halfLen * 0.65);
-        const thick = (pr.fromPlayer ? 0.34 : 0.40) * distBoost;
+        const thick = (pr.fromPlayer ? 0.14 : 0.16) * (1.0 + clamp(dP / 520.0, 0.0, 0.75));
         gl.uniform3fv(us3.uObjRelPos, midRel);
         gl.uniformMatrix3fv(us3.uObjBasis, false, flattenMat3(bBasis));
         gl.uniform3f(us3.uShotScale, thick, thick, halfLen);

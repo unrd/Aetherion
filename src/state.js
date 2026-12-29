@@ -9,6 +9,54 @@ import { clamp } from './math.js';
 const SAVE_KEY = 'aetherion_story_v4';
 export const FREE_SAVE_KEY = 'aetherion_free_v1';
 const SETTINGS_KEY = 'aetherion_settings_v2';
+export const CARGO_SLOTS_COUNT = 24;
+
+const LEGACY_GOOD_NAMES = {
+  aerogel: 'ОБЛАЧНЫЙ АЭРОГЕЛЬ',
+  cinnabar: 'КАНЬОННАЯ КИНОВАРЬ',
+  cryoresin: 'АЛЬПИЙСКАЯ СМОЛА',
+  stormcore: 'ШТОРМОВОЙ КОНДЕНСАТ',
+  aether_cell: 'ЯЧЕЙКИ ЭФИРА',
+  titanium_ore: 'ТИТАНОВАЯ РУДА',
+  cryo_meds: 'КРИОМЕДИКАМЕНТЫ',
+  swarm_shards: 'ОСКОЛКИ РОЯ',
+  unmarked_isotopes: 'НЕМАРКИРОВАННЫЕ ИЗОТОПЫ',
+  pirate_decoders: 'ПИРАТСКИЕ ДЕКОДЕРЫ',
+};
+
+function sanitizeCargoSlot(slot) {
+  if (!slot || typeof slot !== 'object' || !slot.id) return null;
+  const id = String(slot.id);
+  return {
+    id,
+    name: String(slot.name || LEGACY_GOOD_NAMES[id] || id),
+    category: String(slot.category || (slot.contraband ? 'contraband' : 'regular')),
+    contraband: !!slot.contraband,
+    boughtPrice: Math.max(0, Math.round(Number(slot.boughtPrice) || 0)),
+    boughtSys: String(slot.boughtSys || 'aetheris'),
+  };
+}
+
+function normalizeCargoSlots(rawSlots, legacyCargo) {
+  const slots = new Array(CARGO_SLOTS_COUNT).fill(null);
+  if (Array.isArray(rawSlots)) {
+    const n = Math.min(CARGO_SLOTS_COUNT, rawSlots.length);
+    for (let i = 0; i < n; i++) {
+      slots[i] = sanitizeCargoSlot(rawSlots[i]);
+    }
+    return slots;
+  }
+  if (legacyCargo && typeof legacyCargo === 'object') {
+    let idx = 0;
+    for (const [id, qtyRaw] of Object.entries(legacyCargo)) {
+      const qty = Math.max(0, Math.floor(Number(qtyRaw) || 0));
+      for (let k = 0; k < qty && idx < CARGO_SLOTS_COUNT; k++) {
+        slots[idx++] = sanitizeCargoSlot({ id });
+      }
+    }
+  }
+  return slots;
+}
 
 export const VALID_QUALITIES = ['auto', '3', '2', '1', '0', 'hd450', 'hd560', 'hd720'];
 
@@ -67,7 +115,7 @@ export const PLAYER_SHIPS = {
     nozzles: [[0, -0.135, -4.52]],
     plumeRadScale: 1.56,
     plumeLenScale: 1.22,
-    muzzles: [[-2.45, -0.14, 3.8], [2.45, -0.14, 3.8]],
+    muzzles: [[-3.79, -0.01, 0.32], [3.79, -0.01, 0.32]],
   },
 };
 
@@ -164,6 +212,7 @@ export function createFreshFreeProgress() {
     selectedShip: 'aetherion',
     upgrades: { cooling: 0, shield: 0, thruster: 0 },
     cargo: {},
+    cargoSlots: new Array(CARGO_SLOTS_COUNT).fill(null),
   };
 }
 
@@ -173,6 +222,7 @@ export function loadFreeProgress() {
     if (!raw || typeof raw !== 'object') return createFreshFreeProgress();
     const upg = raw.upgrades && typeof raw.upgrades === 'object' ? raw.upgrades : {};
     const shipId = PLAYER_SHIPS[raw.selectedShip] ? raw.selectedShip : 'aetherion';
+    const cargo = raw.cargo && typeof raw.cargo === 'object' ? { ...raw.cargo } : {};
     return {
       credits: Math.max(0, Math.round(Number(raw.credits) || 0)),
       bossesDefeated: Math.max(0, Math.round(Number(raw.bossesDefeated) || 0)),
@@ -182,7 +232,8 @@ export function loadFreeProgress() {
         shield: clamp(Math.round(Number(upg.shield) || 0), 0, 3),
         thruster: clamp(Math.round(Number(upg.thruster) || 0), 0, 3),
       },
-      cargo: raw.cargo && typeof raw.cargo === 'object' ? { ...raw.cargo } : {},
+      cargo,
+      cargoSlots: normalizeCargoSlots(raw.cargoSlots, cargo),
     };
   } catch (_) {
     return createFreshFreeProgress();
@@ -192,6 +243,7 @@ export function loadFreeProgress() {
 export function saveFreeProgress(prog) {
   try {
     const shipId = PLAYER_SHIPS[prog?.selectedShip] ? prog.selectedShip : 'aetherion';
+    const cargo = prog?.cargo && typeof prog.cargo === 'object' ? prog.cargo : {};
     const clean = {
       credits: Math.max(0, Math.round(Number(prog?.credits) || 0)),
       bossesDefeated: Math.max(0, Math.round(Number(prog?.bossesDefeated) || 0)),
@@ -201,7 +253,8 @@ export function saveFreeProgress(prog) {
         shield: clamp(Math.round(Number(prog?.upgrades?.shield) || 0), 0, 3),
         thruster: clamp(Math.round(Number(prog?.upgrades?.thruster) || 0), 0, 3),
       },
-      cargo: prog?.cargo && typeof prog.cargo === 'object' ? prog.cargo : {},
+      cargo,
+      cargoSlots: normalizeCargoSlots(prog?.cargoSlots, cargo),
     };
     localStorage.setItem(FREE_SAVE_KEY, JSON.stringify(clean));
   } catch (_) { /* ignore */ }

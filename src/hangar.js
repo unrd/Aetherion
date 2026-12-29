@@ -13,11 +13,57 @@ import {
   add, clamp, cross, damp, ease, len, lerp3, lookBasis, mix, mul,
   rollBasis, rotateMat3, sub, TAU, unit, X_AXIS, Y_AXIS, yawPitchRoll,
 } from './math.js';
-import { PLAYER_SHIPS } from './state.js';
+import { PLAYER_SHIPS, saveFreeProgress } from './state.js';
 import {
-  getCargoCount, getDynamicPortPrices, getRepairRearmCost,
-  MAX_CARGO_UNITS, PORT_UPGRADES, TRADE_GOODS,
+  BLACK_MARKET_GOODS, ensureCargoSlots, getBlackMarketList, getCargoCount,
+  getMarketList, getRepairRearmCost, getTradeRumors, MAX_CARGO_UNITS,
+  PORT_UPGRADES, sellCargoSlot,
 } from './trading.js';
+
+const CARGO_SHORT_NAMES = {
+  aerogel: 'АЭРОГ.',
+  cinnabar: 'КИНОВ.',
+  cryoresin: 'СМОЛА',
+  stormcore: 'КОНД.',
+  aether_cell: 'ЭФИР',
+  titanium_ore: 'ТИТАН',
+  cryo_meds: 'МЕД.',
+  swarm_shards: 'РОЙ',
+  unmarked_isotopes: 'ИЗОТ.',
+  pirate_decoders: 'ДЕКОД.',
+};
+
+function renderCargoGridHtml(freeProgress, sellable = false) {
+  const slots = ensureCargoSlots(freeProgress);
+  const used = slots.reduce((n, s) => (s ? n + 1 : n), 0);
+  const cells = slots.map((slot, idx) => {
+    if (!slot) {
+      return `<div class="cargo-cell" data-slot-idx="${idx}" title="Пустая ячейка"><span>·</span></div>`;
+    }
+    const short = CARGO_SHORT_NAMES[slot.id] || slot.name.slice(0, 6);
+    const cls = `cargo-cell occupied ${slot.contraband ? 'contraband' : ''} ${sellable ? 'sellable' : ''}`;
+    const tip = sellable
+      ? `${slot.name} — нажмите, чтобы продать`
+      : `${slot.name}${slot.contraband ? ' (Контрабанда)' : ''}`;
+    return `
+      <button type="button" class="${cls}" data-cargo-slot="${idx}" title="${tip}" ${sellable ? '' : 'disabled'}>
+        ${slot.contraband ? '<span class="cargo-cell-badge">▲</span>' : ''}
+        <span class="cargo-cell-code">${short}</span>
+        <span class="cargo-cell-tag">${slot.contraband ? 'КОНТР' : '1 Т'}</span>
+      </button>
+    `;
+  }).join('');
+
+  return `
+    <div class="cargo-grid-wrap">
+      <div class="cargo-grid-head">
+        <span>СЕТКА ТРЮМА (6×4)</span>
+        <span>${used}/${MAX_CARGO_UNITS} ЯЧЕЕК</span>
+      </div>
+      <div class="cargo-grid">${cells}</div>
+    </div>
+  `;
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -53,6 +99,8 @@ export class StationHangarController {
     this.traffic = [];
     this.dockedStation = null;
     this.bayMotes = [];
+    this.barTipText = '';
+    this.barContractNote = '';
     this._bound = false;
   }
 
@@ -182,6 +230,10 @@ export class StationHangarController {
   }
 
   async open(skipApproach = false, stationObj = null) {
+    if (typeof skipApproach === 'object' && skipApproach !== null) {
+      stationObj = skipApproach;
+      skipApproach = false;
+    }
     const app = this.app;
     if (this.active) return true;
     const stObj = stationObj || app.sys.station;
@@ -279,7 +331,7 @@ export class StationHangarController {
     // Place ship cleanly outside the station flying forward along the bay exit direction!
     const exitDir = mul(this.hangarBasis[2], -1);
     const st = this.dockedStation || app.sys.station;
-    const safeDist = Math.max((st?.dockRadius || 650) + 180, 960);
+    const safeDist = Math.max((st?.dockRadius || 6500) + 1200, 8200);
     if (st) {
       app.ship.pos = add(st.pos, mul(exitDir, safeDist));
     }
@@ -511,15 +563,31 @@ export class StationHangarController {
     });
   }
 
+  _bindCargoGridSell(container, fp, sysId) {
+    for (const cell of container.querySelectorAll('.cargo-cell.sellable[data-cargo-slot]')) {
+      cell.addEventListener('click', () => {
+        const idx = Number(cell.dataset.cargoSlot);
+        const res = sellCargoSlot(fp, idx, sysId);
+        if (res.ok) {
+          this.app.audio.playPickup();
+          this.app.ui.showToast(`ПРОДАНО: ${res.good.name} (+${res.revenue} КР)`, 2.0);
+          this.renderUi();
+        }
+      });
+    }
+  }
+
   renderUi() {
     const app = this.app;
     const ov = $('hangarOverlay');
     if (!ov) return;
     const fp = app.freeProgress || { credits: 0, upgrades: {}, cargo: {} };
+    ensureCargoSlots(fp);
     const stats = app.getActiveShipStats();
     const credits = fp.credits || 0;
     const cargoUsed = getCargoCount(fp);
     const selShip = app.getSelectedShipId();
+    const sysId = app.sys?.id || 'aetheris';
 
     const stName = $('hangarStationName');
     const sysName = $('hangarSystemSub');
@@ -562,7 +630,7 @@ export class StationHangarController {
       body.innerHTML = `
         <div class="h-sec-title">ВЫБОР КОРАБЛЯ НА ПЛАТФОРМЕ</div>
         <div class="h-ship-list">${shipsHtml}</div>
-        <div class="h-sec-title" style="margin-top:12px">СОСТОЯНИЕ И БОЕКОМПЛЕКТ</div>
+        <div class="h-sec-title" style="margin-top:10px">СОСТОЯНИЕ И БОЕКОМПЛЕКТ</div>
         <div class="h-status-box">
           <div>ЩИТЫ <b style="color:var(--es-cyan)">${Math.round(sh.shield)}/${stats.maxShield}</b> · БРОНЯ <b style="color:var(--es-gold)">${Math.round(sh.armor)}/${stats.maxArmor}</b></div>
           <div>КОРПУС <b style="color:var(--es-danger)">${Math.round(sh.hull)}/${stats.maxHull}</b> · РАКЕТЫ <b style="color:var(--es-gold-bright)">${app.missilesReady}/${stats.maxMissiles}</b></div>
@@ -570,6 +638,8 @@ export class StationHangarController {
         <button type="button" class="h-action-btn" id="hangarBtnRepair" ${needsService && credits >= repairCost ? '' : 'disabled'}>
           ${needsService ? `ОБСЛУЖИТЬ И ПОПОЛНИТЬ РАКЕТЫ (${repairCost} КР)` : 'КОРАБЛЬ ПОЛНОСТЬЮ ИСПРАВЕН (100%)'}
         </button>
+        <div class="h-sec-title" style="margin-top:6px">ГРУЗОВОЙ ОТСЕК (1 ПРЕДМЕТ = 1 ЯЧЕЙКА)</div>
+        ${renderCargoGridHtml(fp, false)}
       `;
 
       for (const b of body.querySelectorAll('[data-dock-ship]')) {
@@ -616,31 +686,31 @@ export class StationHangarController {
           this.renderUi();
         });
       }
-    } else {
-      const prices = getDynamicPortPrices(app.time, app.sys?.id || 'aetheris');
+    } else if (this.tab === 'blackmarket') {
+      const bmList = getBlackMarketList(sysId);
       body.innerHTML = `
-        <div class="h-sec-title">КОТИРОВКИ ТОРГОВОГО ТЕРМИНАЛА</div>
+        <div class="h-sec-title">ЧЁРНЫЙ РЫНОК · ТЕНЕВЫЕ СДЕЛКИ</div>
         <div class="h-rows">
-          ${TRADE_GOODS.map((g) => {
-            const held = Math.max(0, Math.floor(Number(fp.cargo?.[g.id]) || 0));
-            const p = prices[g.id];
-            const canBuy = credits >= p.buyPrice && cargoUsed < MAX_CARGO_UNITS;
+          ${bmList.map(({ good, buyPrice, sellPrice, trend, stock }) => {
+            const held = Math.max(0, Math.floor(Number(fp.cargo?.[good.id]) || 0));
+            const canBuy = credits >= buyPrice && cargoUsed < MAX_CARGO_UNITS && stock > 0;
             const canSell = held > 0;
-            const arrow = p.trend === 'up' ? '▲' : p.trend === 'down' ? '▼' : '•';
+            const arrow = trend === 'up' ? '▲' : trend === 'down' ? '▼' : '•';
             return `
               <div class="h-row">
                 <div>
-                  <div class="h-row-title">${g.name} · ${held} ${g.unit}</div>
-                  <div class="h-row-sub">ПОК ${p.buyPrice} КР ${arrow} · ПРОД ${p.sellPrice} КР</div>
+                  <div class="h-row-title">${good.name} <span class="bm-tag">КОНТР.</span> · ${held} ${good.unit}</div>
+                  <div class="h-row-sub">ПОК ${buyPrice} КР ${arrow} · ПРОД ${sellPrice} КР · ЗАПАС ${stock}</div>
                 </div>
                 <div class="h-btn-pair">
-                  <button type="button" class="h-mini-btn" data-dock-buy="${g.id}" ${canBuy ? '' : 'disabled'}>+1</button>
-                  <button type="button" class="h-mini-btn sell" data-dock-sell="${g.id}" ${canSell ? '' : 'disabled'}>-1</button>
+                  <button type="button" class="h-mini-btn" data-dock-buy="${good.id}" ${canBuy ? '' : 'disabled'}>+1</button>
+                  <button type="button" class="h-mini-btn sell" data-dock-sell="${good.id}" ${canSell ? '' : 'disabled'}>-1</button>
                 </div>
               </div>
             `;
           }).join('')}
         </div>
+        ${renderCargoGridHtml(fp, true)}
       `;
       for (const b of body.querySelectorAll('[data-dock-buy]')) {
         b.addEventListener('click', () => { app.buyTradeGood(b.dataset.dockBuy); this.renderUi(); });
@@ -648,6 +718,92 @@ export class StationHangarController {
       for (const b of body.querySelectorAll('[data-dock-sell]')) {
         b.addEventListener('click', () => { app.sellTradeGood(b.dataset.dockSell); this.renderUi(); });
       }
+      this._bindCargoGridSell(body, fp, sysId);
+    } else if (this.tab === 'bar') {
+      const rumors = getTradeRumors(sysId);
+      const bestRumor = rumors[0];
+      body.innerHTML = `
+        <div class="h-sec-title">БАР · ТОРГОВЫЕ СЛУХИ И РАЗВЕДКА</div>
+        <div class="bar-card">
+          <div class="bar-card-title">АКТУАЛЬНЫЕ КОТИРОВКИ ГАЛАКТИКИ</div>
+          <div class="bar-card-body">
+            ${rumors.length
+              ? rumors.map((r) => `<div>• ${r.text}</div>`).join('')
+              : '<div>Рынок сектора стабилен — проверяйте котировки в соседних системах.</div>'}
+          </div>
+        </div>
+        <div class="bar-card intel">
+          <div class="bar-card-title">РАЗВЕДДАННЫЕ СЕКТОРА</div>
+          <div class="bar-card-body">
+            <div>• Сектор <b>ЭРЕБ</b>: заброшенная станция «Эреб-7» (7 дрейфующих фрагментов, обломки и редкие контейнеры).</div>
+            <div>• Торговые трассы: редкие грузовые транспортники (добыча через скан [V] или перехват) и пиратские конвои из 3 истребителей.</div>
+          </div>
+        </div>
+        <div class="bar-card broker">
+          <div class="bar-card-title">БАРМЕН И ТЕНЕВОЙ БРОКЕР</div>
+          <div class="bar-card-body">
+            ${this.barTipText ? `<div style="color:var(--es-gold-bright);margin-bottom:4px">${this.barTipText}</div>` : ''}
+            ${this.barContractNote ? `<div style="color:var(--es-cyan);margin-bottom:4px">${this.barContractNote}</div>` : ''}
+            За скромную плату бармен сверит каналы спроса, а брокер выдаст ориентировку на конвои и руины Эреба.
+          </div>
+          <div class="bar-actions">
+            <button type="button" class="h-mini-btn" id="hangarBarTipBtn" ${credits >= 30 ? '' : 'disabled'}>СВЕЖАЯ НАВОДКА (30 КР)</button>
+            <button type="button" class="h-mini-btn sell" id="hangarBarIntelBtn">ОРИЕНТИРОВКА «ЭРЕБ-7»</button>
+          </div>
+        </div>
+      `;
+      $('hangarBarTipBtn')?.addEventListener('click', () => {
+        if ((fp.credits || 0) < 30) return;
+        fp.credits -= 30;
+        saveFreeProgress(fp);
+        const fresh = getTradeRumors(sysId);
+        const pick = fresh[0] || bestRumor;
+        this.barTipText = pick
+          ? `НАВОДКА БРОКЕРА: ${pick.text}`
+          : 'НАВОДКА БРОКЕРА: скупайте дешёвый аэрогель в Этерисе и везите в Крион.';
+        app.audio.playPickup();
+        app.ui.showToast('СЛУХ ОБНОВЛЁН (-30 КР)', 2.2);
+        this.renderUi();
+      });
+      $('hangarBarIntelBtn')?.addEventListener('click', () => {
+        this.barContractNote = 'КООРДИНАТЫ ЗАПИСАНЫ: система Эреб → станция «Эреб-7» (проверьте 3D-карту [M]), также следите за конвоями из 3 истребителей.';
+        app.audio.playUi?.('tab');
+        app.ui.showToast('ДАННЫЕ ПО СЕКТОРУ ЭРЕБ ОБНОВЛЕНЫ', 2.4);
+        this.renderUi();
+      });
+    } else {
+      const market = getMarketList(sysId, false);
+      body.innerHTML = `
+        <div class="h-sec-title">КОТИРОВКИ ТОРГОВОГО ТЕРМИНАЛА</div>
+        <div class="h-rows">
+          ${market.map(({ good, buyPrice, sellPrice, trend, stock }) => {
+            const held = Math.max(0, Math.floor(Number(fp.cargo?.[good.id]) || 0));
+            const canBuy = credits >= buyPrice && cargoUsed < MAX_CARGO_UNITS && stock > 0;
+            const canSell = held > 0;
+            const arrow = trend === 'up' ? '▲' : trend === 'down' ? '▼' : '•';
+            return `
+              <div class="h-row">
+                <div>
+                  <div class="h-row-title">${good.name} · ${held} ${good.unit}</div>
+                  <div class="h-row-sub">ПОК ${buyPrice} КР ${arrow} · ПРОД ${sellPrice} КР · ЗАПАС ${stock}</div>
+                </div>
+                <div class="h-btn-pair">
+                  <button type="button" class="h-mini-btn" data-dock-buy="${good.id}" ${canBuy ? '' : 'disabled'}>+1</button>
+                  <button type="button" class="h-mini-btn sell" data-dock-sell="${good.id}" ${canSell ? '' : 'disabled'}>-1</button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        ${renderCargoGridHtml(fp, true)}
+      `;
+      for (const b of body.querySelectorAll('[data-dock-buy]')) {
+        b.addEventListener('click', () => { app.buyTradeGood(b.dataset.dockBuy); this.renderUi(); });
+      }
+      for (const b of body.querySelectorAll('[data-dock-sell]')) {
+        b.addEventListener('click', () => { app.sellTradeGood(b.dataset.dockSell); this.renderUi(); });
+      }
+      this._bindCargoGridSell(body, fp, sysId);
     }
   }
 }

@@ -1135,17 +1135,17 @@ export function buildLaserBolt3D() {
       }
     }
   };
-  // Layer 0: Wide soft atmospheric bloom & elongated motion-blur trail (layerFlag = 0.0)
+  // Layer 0: Compact crisp outer bloom & motion-blur wake (layerFlag = 0.0)
   pushSpindle([
-    [-1.72, 0.06], [-1.20, 1.05], [-0.45, 2.05], [0.28, 2.38], [0.78, 1.85], [1.08, 0.72], [1.18, 0.04],
+    [-1.25, 0.04], [-0.88, 0.54], [-0.32, 1.02], [0.22, 1.15], [0.62, 0.90], [0.86, 0.38], [0.95, 0.03],
   ], 12, 0.0);
   // Layer 1: Vivid outer plasma energy jacket (layerFlag = 0.5)
   pushSpindle([
-    [-1.18, 0.02], [-0.76, 0.58], [-0.15, 0.98], [0.50, 0.95], [0.88, 0.58], [1.04, 0.02],
+    [-1.02, 0.02], [-0.66, 0.44], [-0.12, 0.72], [0.42, 0.68], [0.74, 0.42], [0.88, 0.02],
   ], 10, 0.5);
   // Layer 2: Superheated white-hot core needle (layerFlag = 1.0)
   pushSpindle([
-    [-0.92, 0.01], [-0.52, 0.30], [0.10, 0.42], [0.68, 0.38], [0.98, 0.01],
+    [-0.82, 0.01], [-0.46, 0.24], [0.08, 0.34], [0.58, 0.30], [0.84, 0.01],
   ], 8, 1.0);
   return new Float32Array(out);
 }

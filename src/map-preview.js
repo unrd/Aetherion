@@ -307,8 +307,15 @@ export class MapPreviewRenderer {
 
     // Check if this object has a real 3D GLB mesh turntable to spin!
     let glbKey = null;
+    let previewVerts = null;
     let accent = [0.32, 0.84, 1.0];
-    if (selected.kind === 'station') {
+    if (selected.kind === 'abandonedStation' || selected.kind === 'abandoned' || selected.obj?.id === 'erebus_abandoned') {
+      glbKey = 'abandonedStationPreview';
+      previewVerts = app.renderer?.glb?.abandonedStationPreview?.previewVerts
+        || app.renderer?.glb?.abandonedStationParts?.previewVerts
+        || null;
+      accent = [0.94, 0.44, 0.22];
+    } else if (selected.kind === 'station') {
       glbKey = selected.obj?.glbKey || (selected.obj?.useGangutHub ? 'gangutHub' : null);
       accent = [0.36, 0.88, 1.0];
     } else if (selected.kind === 'airport') {
@@ -323,7 +330,8 @@ export class MapPreviewRenderer {
     }
 
     const glbModel = glbKey ? app.renderer?.glb?.[glbKey] : null;
-    const meshEntry = glbModel?.previewVerts ? this._getMeshEntry(glbKey, glbModel.previewVerts) : null;
+    if (!previewVerts) previewVerts = glbModel?.previewVerts || null;
+    const meshEntry = previewVerts ? this._getMeshEntry(glbKey, previewVerts) : null;
 
     // 1. Draw procedural raymarched body OR starfield backdrop
     gl.disable(gl.DEPTH_TEST);

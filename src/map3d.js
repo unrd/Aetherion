@@ -20,10 +20,10 @@ const $ = (id) => document.getElementById(id);
 
 const LEVEL_RANGES = {
   SURFACE_MAX: 15000,
-  ORBIT_MAX: 88000,
-  SYSTEM_MAX: 620000,
-  GALAXY_MIN: 650000,
-  GALAXY_MAX: 12000000,
+  ORBIT_MAX: 140000,
+  SYSTEM_MAX: 4200000,
+  GALAXY_MIN: 4500000,
+  GALAXY_MAX: 90000000,
 };
 
 export class Map3DController {
@@ -42,8 +42,8 @@ export class Map3DController {
     this.previewSysId = app.sys?.id || 'aetheris';
     this.focus = [0, 0, 0];
     this.targetFocus = [0, 0, 0];
-    this.dist = 320000;
-    this.targetDist = 320000;
+    this.dist = 2850000;
+    this.targetDist = 2850000;
     this.azim = 0.55;
     this.targetAzim = 0.55;
     this.elev = 0.78; // ~45 deg
@@ -209,23 +209,25 @@ export class Map3DController {
       this.targetElev = 0.96;
       this.focusObjId = app.activePlanet?.id || 'ship';
     } else {
-      // Level 2 — Heliocentric System Overview (~45° pitch above expanded 2x orbital plane)
+      // Level 2 — Heliocentric System Overview (~45° pitch above expanded 10x orbital plane)
       this.level = 2;
       const sysCenter = lerp3(app.ship.pos, [0, 0, 0], 0.65);
       this.focus = [...sysCenter];
       this.targetFocus = [...sysCenter];
-      this.dist = 325000;
-      this.targetDist = 325000;
+      const initD = app.sys.isBlackHoleSector ? 350000 : 2850000;
+      this.dist = initD;
+      this.targetDist = initD;
       this.azim = shipYaw + Math.PI * 0.82;
       this.targetAzim = this.azim;
-      this.elev = 0.78; // ~45°
-      this.targetElev = 0.78;
-      this.focusObjId = app.sys.star?.id || 'star';
+      this.elev = app.sys.isBlackHoleSector ? 0.56 : 0.78;
+      this.targetElev = this.elev;
+      this.focusObjId = app.sys.star?.id || app.sys.blackHole?.id || 'star';
     }
 
-    // Pre-select current waypoint or nearest planet / black hole so right card is immediately helpful
+    // Pre-select current waypoint or nearest planet / abandoned station / black hole so right card is immediately helpful
     this.selected = this._findObjectById(app.waypointId)
       || this._findObjectById(app.sys.planets[0]?.id)
+      || this._findObjectById(app.sys.abandonedStation?.id)
       || this._findObjectById(app.sys.blackHole?.id)
       || null;
     app.screen = 'map3d';
@@ -258,9 +260,10 @@ export class Map3DController {
     if (prevSys !== sysId || this.dist > LEVEL_RANGES.GALAXY_MIN || this.dist <= LEVEL_RANGES.SURFACE_MAX) {
       this.focus = [0, 0, 0];
     }
-    this.targetDist = vs.isBlackHoleSector ? 260000 : 325000;
+    this.targetDist = vs.isBlackHoleSector ? 350000 : 2850000;
     this.targetElev = vs.isBlackHoleSector ? 0.56 : 0.78;
     this.selected = this._findObjectById(vs.planets[0]?.id)
+      || this._findObjectById(vs.abandonedStation?.id)
       || this._findObjectById(vs.blackHole?.id)
       || this._findObjectById(`sys_${sysId}`);
     this._syncSystemTabs();
@@ -367,13 +370,14 @@ export class Map3DController {
     const vs = this._getViewSys();
     if (this.originMode === 'surface' && this._isCurrentSys() && this.level === 0) return 1500;
     if (this.focusObjId === 'ship') return 180;
-    if (vs.station && this.focusObjId === vs.station.id) return 1400;
-    if (vs.extraStations?.some((s) => s.id === this.focusObjId)) return 1400;
+    if (vs.station && this.focusObjId === vs.station.id) return 16000;
+    if (vs.extraStations?.some((s) => s.id === this.focusObjId)) return 16000;
+    if (vs.abandonedStation && this.focusObjId === vs.abandonedStation.id) return 16000;
     if (vs.blackHole && this.focusObjId === vs.blackHole.id) return 62000;
-    if (vs.venator && this.focusObjId === vs.venator.id) return 2400;
+    if (vs.venator && this.focusObjId === vs.venator.id) return 16000;
     const pl = vs.planets.find((p) => p.id === this.focusObjId);
     if (pl) return Math.max(pl.radius * 2.1, 8800);
-    return 1800;
+    return 18000;
   }
 
   _zoomBy(factor) {
@@ -410,7 +414,7 @@ export class Map3DController {
       this.targetFocus = [0, 0, 0]; // Center galaxy view around Supermassive Black Hole «Тейя»!
       this.focus = [...viewSysPos];
       this.focusObjId = `sys_${vs.id}`;
-      next = Math.max(next, 4800000);
+      next = Math.max(next, 24000000);
     } else if (prev > LEVEL_RANGES.GALAXY_MIN && next <= LEVEL_RANGES.GALAXY_MIN) {
       const targetSysId = this.focusObjId?.startsWith('sys_') ? this.focusObjId.slice(4) : this.previewSysId;
       if (SYSTEMS[targetSysId]) {
@@ -422,9 +426,9 @@ export class Map3DController {
         this.focusObjId = nextVs.star?.id || nextVs.blackHole?.id || 'star';
         this._syncSystemTabs();
         this._syncCard();
-        next = Math.min(next, 420000);
+        next = Math.min(next, nextVs.isBlackHoleSector ? 350000 : 3250000);
       } else {
-        next = Math.max(next, LEVEL_RANGES.GALAXY_MIN + 25000);
+        next = Math.max(next, LEVEL_RANGES.GALAXY_MIN + 250000);
       }
     }
 
@@ -452,7 +456,7 @@ export class Map3DController {
         ? this.selected
         : (this.originMode === 'surface' && this._isCurrentSys() && app.activePlanet
           ? this._findObjectById(app.activePlanet.id)
-          : (this._findObjectById(vs.planets[0]?.id) || this._findObjectById(vs.blackHole?.id)));
+          : (this._findObjectById(vs.planets[0]?.id) || this._findObjectById(vs.abandonedStation?.id) || this._findObjectById(vs.blackHole?.id)));
       if (target) {
         this._focusAndInspect(target);
       } else {
@@ -462,13 +466,13 @@ export class Map3DController {
       this.focusObjId = vs.star?.id || vs.blackHole?.id || 'star';
       this.targetFocus = [0, 0, 0];
       if (this.dist > LEVEL_RANGES.GALAXY_MIN || this.level === 0) this.focus = [0, 0, 0];
-      this.targetDist = vs.isBlackHoleSector ? 260000 : 325000;
+      this.targetDist = vs.isBlackHoleSector ? 350000 : 2850000;
       this.targetElev = vs.isBlackHoleSector ? 0.56 : 0.78;
     } else if (lv === 3) {
       this.focusObjId = 'sys_theia';
       this.targetFocus = [0, 0, 0];
       this.focus = [0, 0, 0];
-      this.targetDist = 8400000;
+      this.targetDist = 36000000;
       this.targetElev = 0.72;
     }
   }
@@ -505,6 +509,8 @@ export class Map3DController {
     if (item.kind === 'station') {
       const k = item.obj?.glbKey || (item.obj?.useGangutHub ? 'gangutHub' : null);
       if (k && k !== 'gangutHub') this.app.renderer.ensureLazyGlb(k);
+    } else if (item.kind === 'abandonedStation') {
+      this.app.renderer.ensureLazyGlb('stationOuter');
     } else if (item.kind === 'airport') {
       this.app.renderer.ensureLazyGlb('stationNimbus');
     } else if (item.kind === 'venator') {
@@ -537,23 +543,23 @@ export class Map3DController {
     if (item.kind === 'planet') {
       this.targetDist = Math.max(item.obj.radius * 3.8, 18500);
       this.targetElev = 0.32;
-    } else if (item.kind === 'station') {
-      this.targetDist = 2500;
+    } else if (item.kind === 'station' || item.kind === 'abandonedStation') {
+      this.targetDist = 24000;
       this.targetElev = 0.36;
     } else if (item.kind === 'blackhole') {
-      this.targetDist = 115000;
+      this.targetDist = 140000;
       this.targetElev = 0.30;
     } else if (item.kind === 'venator') {
-      this.targetDist = 3000;
+      this.targetDist = 26000;
       this.targetElev = 0.32;
     } else if (item.kind === 'ship') {
       this.targetDist = 420;
       this.targetElev = 0.32;
     } else if (item.kind === 'star') {
-      this.targetDist = Math.max(item.obj.dangerRadius * 2.1, 28000);
+      this.targetDist = Math.max(item.obj.dangerRadius * 2.1, 240000);
       this.targetElev = 0.40;
     } else {
-      this.targetDist = 2800;
+      this.targetDist = 22000;
       this.targetElev = 0.42;
     }
     this._syncCard();
@@ -582,7 +588,7 @@ export class Map3DController {
   _clampPanFocus() {
     if (this.level === 3) {
       const r = len(this.targetFocus);
-      if (r > 5800000) this.targetFocus = mul(unit(this.targetFocus), 5800000);
+      if (r > 29000000) this.targetFocus = mul(unit(this.targetFocus), 29000000);
     } else if (this.level === 0) {
       const rel = sub(this.targetFocus, this.app.ship.pos);
       const r = Math.hypot(rel[0], rel[2]);
@@ -592,9 +598,9 @@ export class Map3DController {
       }
     } else {
       const r = Math.hypot(this.targetFocus[0], this.targetFocus[2]);
-      if (r > 275000) {
-        const s = 275000 / r;
-        this.targetFocus = [this.targetFocus[0] * s, clamp(this.targetFocus[1], -24000, 24000), this.targetFocus[2] * s];
+      if (r > 2800000) {
+        const s = 2800000 / r;
+        this.targetFocus = [this.targetFocus[0] * s, clamp(this.targetFocus[1], -240000, 240000), this.targetFocus[2] * s];
       }
     }
   }
@@ -623,6 +629,16 @@ export class Map3DController {
     const exSt = (sys.extraStations || []).find((s) => s.id === id);
     if (exSt) {
       return { kind: 'station', id: exSt.id, name: exSt.name, sub: exSt.subtitle, pos: exSt.pos, obj: exSt };
+    }
+    if (sys.abandonedStation && id === sys.abandonedStation.id) {
+      return {
+        kind: 'abandonedStation',
+        id: sys.abandonedStation.id,
+        name: sys.abandonedStation.name,
+        sub: sys.abandonedStation.subtitle,
+        pos: sys.abandonedStation.pos,
+        obj: { ...sys.abandonedStation, glbKey: 'abandonedStationParts' },
+      };
     }
     const pl = sys.planets.find((p) => p.id === id);
     if (pl) {
@@ -782,6 +798,7 @@ export class Map3DController {
       blackBoxes: isCur && this.level <= 2 ? app.blackBoxes : [],
       asteroids: isCur && this.level <= 1 ? app.asteroids : [],
       spaceClouds: isCur && this.level <= 1 ? app.spaceClouds : [],
+      abandonedDebris: isCur && this.level <= 1 ? app.abandonedDebris : [],
       debris: [],
       projectiles: [],
       missiles: [],
@@ -839,7 +856,7 @@ export class Map3DController {
   _buildCoursePoints(startPos, endPos) {
     const star = this.app.sys.star;
     if (!star) return [startPos, endPos];
-    const safeR = star.dangerRadius + 3200;
+    const safeR = star.dangerRadius + 24000;
     const ab = sub(endPos, startPos);
     const abLen = len(ab);
     if (abLen < 10) return [startPos, endPos];
@@ -952,7 +969,9 @@ export class Map3DController {
           title: s.name,
           sub: isCurSys
             ? 'ТЕКУЩИЙ СЕКТОР'
-            : (s.isBlackHoleSector ? 'СВЕРХМАССИВНАЯ ЧЁРНАЯ ДЫРА' : `${s.planets.length} ОРБИТ · ${s.threat}`),
+            : (s.isBlackHoleSector
+              ? 'СВЕРХМАССИВНАЯ ЧЁРНАЯ ДЫРА'
+              : (s.abandonedStation ? 'ЗАБРОШЕННЫЙ СЕКТОР · РУИНЫ' : `${s.planets.length} ОРБИТ · ${s.threat}`)),
         });
       }
 
@@ -1106,6 +1125,11 @@ export class Map3DController {
       for (const exSt of (sys.extraStations || [])) {
         pushNode(exSt.id, 'station', 'station', exSt.pos, exSt.name,
           isCur ? formatDist(len(sub(exSt.pos, app.ship.pos))) : 'ОРБИТАЛЬНЫЙ РЕЛЕ');
+      }
+      if (sys.abandonedStation) {
+        const ab = sys.abandonedStation;
+        pushNode(ab.id, 'abandonedStation', 'signal', ab.pos, ab.name,
+          isCur ? formatDist(len(sub(ab.pos, app.ship.pos))) : 'РУИНЫ СТАНЦИИ');
       }
       for (const pl of sys.planets) {
         const d = !isCur
@@ -1276,6 +1300,7 @@ export class Map3DController {
       star: '3D-ЗВЕЗДА · СПЕКТР',
       blackhole: '3D-СИНГУЛЯРНОСТЬ · ГОРИЗОНТ',
       station: '3D-СТАНЦИЯ · ГОЛОСКАН',
+      abandonedStation: '3D-РУИНЫ · 7 ФРАГМЕНТОВ',
       airport: '3D-ПОРТ · ГОЛОСКАН',
       venator: '3D-КРЕЙСЕР · ГОЛОСКАН',
       ship: '3D-ИСТРЕБИТЕЛЬ · ТЕЛЕМЕТРИЯ',
@@ -1303,6 +1328,9 @@ export class Map3DController {
     } else if (sel.kind === 'station') {
       desc = `${sel.obj.subtitle}. 3D-док станции: смена корабля, ремонт, торговля и модули.`;
       distStr = isCur ? `ДИСТАНЦИЯ: ${formatDist(len(sub(sel.pos, app.ship.pos)))}` : `${viewSys.name} · ОРБИТАЛЬНЫЙ ДОК`;
+    } else if (sel.kind === 'abandonedStation') {
+      desc = `${sel.obj.subtitle}. Стыковочные узлы обесточены — докование невозможно, возможен подлёт и осмотр руин.`;
+      distStr = isCur ? `ДИСТАНЦИЯ: ${formatDist(len(sub(sel.pos, app.ship.pos)))}` : `${viewSys.name} · ЗАБРОШЕННАЯ СТАНЦИЯ`;
     } else if (sel.kind === 'star') {
       desc = `${sel.obj.subtitle}. Радиус опасной короны: ${formatDist(sel.obj.dangerRadius)}.`;
       distStr = isCur
@@ -1360,7 +1388,7 @@ export class Map3DController {
     const isSystemTarget = sel.kind === 'system';
     const isOtherSystemNode = isSystemTarget && sel.sysId !== app.sys.id;
     const isPreviewingOtherSys = !isCur;
-    const isNavigableLocal = isCur && (sel.kind === 'planet' || sel.kind === 'station' || sel.kind === 'signal' || sel.kind === 'venator');
+    const isNavigableLocal = isCur && (sel.kind === 'planet' || sel.kind === 'station' || sel.kind === 'abandonedStation' || sel.kind === 'signal' || sel.kind === 'venator');
 
     btnCourse.hidden = isUncharted || !isNavigableLocal;
     if (isNavigableLocal) {
@@ -1371,7 +1399,7 @@ export class Map3DController {
     btnInspect.hidden = isUncharted;
     btnInspect.textContent = isSystemTarget ? 'ОСМОТРЕТЬ СИСТЕМУ В 3D' : 'ОСМОТР ВБЛИЗИ';
 
-    btnCruise.hidden = isUncharted || !(isCur && (sel.kind === 'planet' || sel.kind === 'station' || sel.kind === 'venator'));
+    btnCruise.hidden = isUncharted || !(isCur && (sel.kind === 'planet' || sel.kind === 'station' || sel.kind === 'abandonedStation' || sel.kind === 'venator'));
     if (!btnCruise.hidden) {
       btnCruise.disabled = !inSpace;
       if (!inSpace) hintEl.textContent = 'Выйдите на орбиту для круиза';
@@ -1413,16 +1441,18 @@ export class Map3DController {
   _actCruiseToTarget() {
     const sel = this.selected;
     if (!sel || this.originMode !== 'space') return;
-    if (sel.kind !== 'planet' && sel.kind !== 'station' && sel.kind !== 'venator') return;
+    if (sel.kind !== 'planet' && sel.kind !== 'station' && sel.kind !== 'abandonedStation' && sel.kind !== 'venator') return;
     const app = this.app;
     if (window.ESUI) window.ESUI.playSound('click');
     app.waypointId = sel.id;
     const cruiseGoal = {
       id: sel.id,
-      kind: sel.kind === 'venator' ? 'station' : sel.kind,
+      kind: sel.kind,
       name: sel.name,
-      obj: sel.kind === 'venator' ? { ...sel.obj, dockRadius: 1200 } : sel.obj,
-      rad: sel.kind === 'planet' ? sel.obj.radius : 420,
+      obj: sel.kind === 'venator'
+        ? { ...sel.obj, dockRadius: sel.obj.dockRadius || 8500 }
+        : (sel.kind === 'abandonedStation' ? { ...sel.obj, dockRadius: 6800, isAbandoned: true } : sel.obj),
+      rad: sel.kind === 'planet' ? sel.obj.radius : 4200,
     };
     this.close(() => {
       app.engageLockedCruise(cruiseGoal);

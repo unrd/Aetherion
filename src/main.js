@@ -9,7 +9,7 @@
 //  - Expanded 34-48 KM Cosmic Scale, Sun Lens Flare, Swarm Glitch & Dusk-Sim Missiles
 // ============================================================================
 
-import { CRUISE_EVENT_TYPES, SYSTEMS } from './data.js';
+import { CRUISE_EVENT_TYPES, getVenatorBasis, SYSTEMS } from './data.js';
 import { StationHangarController } from './hangar.js';
 import { Map3DController } from './map3d.js';
 import {
@@ -24,7 +24,8 @@ import {
 } from './state.js';
 import { ENEMY_CLASSES, FreeEncounterManager } from './encounters.js';
 import {
-  buyPortUpgrade, buyTradeGood, repairAndRearmShip, sellTradeGood,
+  addCargoItem, ALL_GOODS, buyPortUpgrade, buyTradeGood, ensureCargoSlots,
+  repairAndRearmShip, rollCollisionCargoLoss, sellTradeGood,
 } from './trading.js';
 import { AMBIENT_RADIO, ARCHIVE_LOGS, INFLIGHT_PROMPTS } from './story.js';
 import {
@@ -43,6 +44,7 @@ class AetherionGame {
     this.settings = loadSettings();
     this.progress = loadProgress();
     this.freeProgress = loadFreeProgress();
+    ensureCargoSlots(this.freeProgress);
     this.encounters = new FreeEncounterManager(this);
 
     this.renderer = new AetherionRenderer(this.canvas);
@@ -194,6 +196,10 @@ class AetherionGame {
     this.nearAirPort = false;
     this.blackBoxes = [];
     this.debris = [];
+    this.abandonedDebris = [];
+    this.abandonedParticleTick = 0;
+    this.worldConvoys = [];
+    this.worldTransports = [];
     this.projectiles = [];
     this.missiles = [];
     this.particles = [];
@@ -254,7 +260,7 @@ class AetherionGame {
   }
 
   skipIntro(immediate = false) {
-    if (this.screen !== 'intro') return;
+    if (this.screen !== 'intro' || !this.renderer?.allAssetsReady) return;
     if (immediate) {
       this.introExiting = false;
       this.introExitT = 1;
@@ -431,23 +437,28 @@ class AetherionGame {
     this.nearAirPort = false;
     this.blackBoxes = [];
     this.debris = [];
+    this.abandonedDebris = [];
+    this.abandonedParticleTick = 0;
+    this.worldConvoys = [];
+    this.worldTransports = [];
     this.projectiles = [];
     this.missiles = [];
     this.particles = [];
     this.ionTrails = [[], []];
     this.ambientTraffic = [];
-    this.waypointId = this.sys.planets[0]?.id || this.sys.blackHole?.id || null;
+    this.waypointId = this.sys.planets[0]?.id || this.sys.abandonedStation?.id || this.sys.blackHole?.id || null;
 
     // 1. Vast Asteroid Belts & Patrol Drones
     const r = rng(this.sys.seed);
     for (const belt of this.sys.belts) {
       for (let i = 0; i < belt.count; i++) {
         const a = r() * TAU;
-        const rad = belt.radius * (0.18 + Math.sqrt(r()) * 0.82);
-        const y = (r() - 0.5) * 950;
-        const size = 18 + r() * 44;
+        const rad = belt.radius * (0.14 + Math.sqrt(r()) * 0.86);
+        const y = (r() - 0.5) * 2600;
+        const size = 24 + r() * 71;
         this.asteroids.push({
           alive: true,
+          variant: Math.floor(r() * 3),
           pos: [belt.pos[0] + Math.cos(a) * rad, belt.pos[1] + y, belt.pos[2] + Math.sin(a) * rad],
           radius: size,
           hp: size * 2.2,
@@ -459,12 +470,12 @@ class AetherionGame {
       const beltDrones = this.gameMode === 'free' ? 0 : belt.drones;
       for (let i = 0; i < beltDrones; i++) {
         const a = (i / beltDrones) * TAU + r();
-        const pos = [belt.pos[0] + Math.cos(a) * 620, belt.pos[1] + (r() - 0.5) * 320, belt.pos[2] + Math.sin(a) * 620];
+        const pos = [belt.pos[0] + Math.cos(a) * 1600, belt.pos[1] + (r() - 0.5) * 620, belt.pos[2] + Math.sin(a) * 1600];
         this._spawnDrone(pos, belt.pos, false);
       }
     }
 
-    // 2. Subtle Local Mist Pockets around Station, Condor Derelict & Belts
+    // 2. Subtle Local Mist Pockets around 15x Stations, Condor Derelict & Belts
     const rc = rng(this.sys.seed + 911);
     const tintA = this.sys.cloudTintA || [0.35, 0.72, 0.88];
     const tintB = this.sys.cloudTintB || [0.85, 0.52, 0.28];
@@ -477,28 +488,28 @@ class AetherionGame {
     if (this.sys.station) {
       for (let i = 0; i < 10; i++) {
         const a = (i / 10) * TAU + rc() * 0.4;
-        const distR = 520 + rc() * 780;
-        pushCloud(this.sys.station.pos[0] + Math.cos(a) * distR, this.sys.station.pos[1] + (rc() - 0.5) * 460, this.sys.station.pos[2] + Math.sin(a) * distR, 260 + rc() * 220, rc());
+        const distR = 4800 + rc() * 6200;
+        pushCloud(this.sys.station.pos[0] + Math.cos(a) * distR, this.sys.station.pos[1] + (rc() - 0.5) * 2400, this.sys.station.pos[2] + Math.sin(a) * distR, 580 + rc() * 540, rc());
       }
     }
     for (const exSt of (this.sys.extraStations || [])) {
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * TAU + rc() * 0.4;
-        const distR = 520 + rc() * 680;
-        pushCloud(exSt.pos[0] + Math.cos(a) * distR, exSt.pos[1] + (rc() - 0.5) * 420, exSt.pos[2] + Math.sin(a) * distR, 240 + rc() * 200, rc());
+        const distR = 4800 + rc() * 5600;
+        pushCloud(exSt.pos[0] + Math.cos(a) * distR, exSt.pos[1] + (rc() - 0.5) * 2200, exSt.pos[2] + Math.sin(a) * distR, 520 + rc() * 480, rc());
       }
     }
     for (const belt of this.sys.belts) {
       for (let i = 0; i < 10; i++) {
         const a = rc() * TAU;
         const rad = belt.radius * (0.2 + rc() * 0.75);
-        pushCloud(belt.pos[0] + Math.cos(a) * rad, belt.pos[1] + (rc() - 0.5) * 620, belt.pos[2] + Math.sin(a) * rad, 320 + rc() * 320, rc());
+        pushCloud(belt.pos[0] + Math.cos(a) * rad, belt.pos[1] + (rc() - 0.5) * 1600, belt.pos[2] + Math.sin(a) * rad, 540 + rc() * 480, rc());
       }
     }
 
     // 2B. Subtle Translucent 3D Swirling Cosmic Dust Motes across Theia Black Hole Sector!
     if (this.sys.isBlackHoleSector) {
-      const sp = this.sys.spawnPos || [0, 17500, 168000];
+      const sp = this.sys.spawnPos || [0, 21500, 178500];
       for (let i = 0; i < 30; i++) {
         const a = (i / 30) * TAU + rc() * 0.4;
         const distR = 450 + rc() * 3200;
@@ -515,6 +526,11 @@ class AetherionGame {
       }
     }
 
+    // 2C. Fractured Abandoned Station Wreckage Debris & Dust Clouds (System Erebus)
+    if (this.sys.abandonedStation) {
+      this._initAbandonedWreckage();
+    }
+
     // 3. Hidden Deep-Space Condor Black Boxes along expanded cosmic lanes!
     for (const bb of this.sys.blackBoxes || []) {
       this.blackBoxes.push({
@@ -527,7 +543,7 @@ class AetherionGame {
     // 4. Living Space Fleet & Silent Derelict "КОНДОР"!
     const stPos = this.sys.station ? this.sys.station.pos : null;
     const isCeto = this.sys.id === 'ceto';
-    const condorPos = stPos ? [stPos[0] + 1700, stPos[1] - 50, stPos[2] + 2000] : [0, 0, 0];
+    const condorPos = stPos ? [stPos[0] + 9500, stPos[1] - 400, stPos[2] + 11000] : [0, 0, 0];
     if (stPos) {
       if (isCeto && this.gameMode === 'story') {
         // The Silent Drifting Survey Cruiser "КОНДОР" (Act I centerpiece!)
@@ -557,78 +573,81 @@ class AetherionGame {
         }
       }
 
-      // Active Quarantine Supply Freighter cruising deep orbital lane
-      this.npcs.push({
-        alive: true,
-        id: isCeto ? 'freighter_ceto' : 'freighter_kryon',
-        name: isCeto ? 'БАРЖА «АВРОРА-4»' : 'ТРАНСПОРТ «НОРД-9»',
-        kind: 'freighter',
-        faction: 'ally',
-        scale: 0.95,
-        pos: [stPos[0] - 1350, stPos[1] + 220, stPos[2] + 1900],
-        vel: [0, 0, 22],
-        basis: yawPitchRoll(-0.6, 0, 0),
-        angle: 2.3,
-        orbitRad: 2400,
-        orbitSpd: -0.014,
-        heightOff: 220,
-        phase: 1.5,
-        fireCd: 0,
-      });
-
-      // 3 Allied Quarantine Patrol Corvettes actively intercepting corrupted drones
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * TAU + 0.4;
-        const rad = 620 + i * 280;
+      // Named Story Patrol Fleet (Story Mode only — Free Flight uses clean no-name ambientTraffic + world convoys!)
+      if (this.gameMode === 'story') {
         this.npcs.push({
           alive: true,
-          id: `corvette_${i}`,
-          name: `КАРАНТИН-0${i + 1}`,
-          kind: 'corvette',
+          id: isCeto ? 'freighter_ceto' : 'freighter_kryon',
+          name: isCeto ? 'БАРЖА «АВРОРА-4»' : 'ТРАНСПОРТ «НОРД-9»',
+          kind: 'freighter',
           faction: 'ally',
-          scale: 1.0,
-          pos: [stPos[0] + Math.cos(a) * rad, stPos[1] + (i - 1) * 110, stPos[2] + Math.sin(a) * rad],
-          home: [...stPos],
-          vel: [0, 0, 0],
-          basis: yawPitchRoll(a, 0, 0),
-          angle: a,
-          orbitRad: rad,
-          orbitSpd: (i % 2 === 0 ? 1 : -1) * (0.13 + i * 0.03),
-          heightOff: (i - 1) * 105,
-          phase: i * 2.1,
-          fireCd: 0.9 + i * 0.3,
+          scale: 0.95,
+          pos: [stPos[0] - 6200, stPos[1] + 520, stPos[2] + 7400],
+          vel: [0, 0, 22],
+          basis: yawPitchRoll(-0.6, 0, 0),
+          angle: 2.3,
+          orbitRad: 9200,
+          orbitSpd: -0.006,
+          heightOff: 520,
+          phase: 1.5,
+          fireCd: 0,
         });
-      }
 
-      // 3 Nimble Survey Scouts strafing along asteroid belts
-      for (let i = 0; i < 3; i++) {
-        const belt = this.sys.belts.length ? this.sys.belts[i % this.sys.belts.length] : { pos: stPos };
-        const anchor = i === 0 ? stPos : belt.pos;
-        const rad = i === 0 ? 390 : 580 + i * 140;
-        const a = i * 1.9;
-        this.npcs.push({
-          alive: true,
-          id: `scout_${i}`,
-          name: `ЗОНД-КАТЕР 0${i + 1}`,
-          kind: 'scout',
-          faction: 'neutral',
-          scale: 1.0,
-          pos: [anchor[0] + Math.cos(a) * rad, anchor[1] + (i - 1) * 80, anchor[2] + Math.sin(a) * rad],
-          home: [...anchor],
-          vel: [0, 0, 0],
-          basis: yawPitchRoll(a, 0, 0),
-          angle: a,
-          orbitRad: rad,
-          orbitSpd: (i % 2 === 0 ? 1 : -1) * (0.22 + i * 0.04),
-          heightOff: (i - 1) * 80,
-          phase: i * 1.7,
-          strafeAmp: 72 + i * 16,
-        });
+        for (let i = 0; i < 3; i++) {
+          const a = (i / 3) * TAU + 0.4;
+          const rad = 5400 + i * 1400;
+          this.npcs.push({
+            alive: true,
+            id: `corvette_${i}`,
+            name: `КАРАНТИН-0${i + 1}`,
+            kind: 'corvette',
+            faction: 'ally',
+            scale: 1.0,
+            pos: [stPos[0] + Math.cos(a) * rad, stPos[1] + (i - 1) * 420, stPos[2] + Math.sin(a) * rad],
+            home: [...stPos],
+            vel: [0, 0, 0],
+            basis: yawPitchRoll(a, 0, 0),
+            angle: a,
+            orbitRad: rad,
+            orbitSpd: (i % 2 === 0 ? 1 : -1) * (0.045 + i * 0.01),
+            heightOff: (i - 1) * 420,
+            phase: i * 2.1,
+            fireCd: 0.9 + i * 0.3,
+          });
+        }
+
+        for (let i = 0; i < 3; i++) {
+          const belt = this.sys.belts.length ? this.sys.belts[i % this.sys.belts.length] : { pos: stPos };
+          const anchor = i === 0 ? stPos : belt.pos;
+          const rad = i === 0 ? 5200 : 2800 + i * 900;
+          const a = i * 1.9;
+          this.npcs.push({
+            alive: true,
+            id: `scout_${i}`,
+            name: `ЗОНД-КАТЕР 0${i + 1}`,
+            kind: 'scout',
+            faction: 'neutral',
+            scale: 1.4,
+            pos: [anchor[0] + Math.cos(a) * rad, anchor[1] + (i - 1) * 280, anchor[2] + Math.sin(a) * rad],
+            home: [...anchor],
+            vel: [0, 0, 0],
+            basis: yawPitchRoll(a, 0, 0),
+            angle: a,
+            orbitRad: rad,
+            orbitSpd: (i % 2 === 0 ? 1 : -1) * (0.08 + i * 0.015),
+            heightOff: (i - 1) * 280,
+            phase: i * 1.7,
+            strafeAmp: 220 + i * 60,
+          });
+        }
       }
     }
 
-    // 4B. Lively Non-Interactive Ambient LOD Ships (arriving/departing Gangut & all stations, escorting Venator!)
+    // 4B. Lively Non-Interactive No-Name 3D Traffic (14-18 around stations, 6 around Venator!)
     this._initSpaceAmbientTraffic();
+
+    // 4C. World Convoys (3-fighter V-formations) & Rare Cargo Transports along trade routes
+    this._initWorldConvoys();
 
     // Act IV Climax: Swarm Anchor Carrier "НОСИТЕЛЬ ОМЕГА" in Kryon (Story mode only!)
     if (this.gameMode === 'story' && this.sys.id === 'kryon' && (this.progress.storyStage === 'act4_jump' || this.progress.storyStage === 'act4_core')) {
@@ -644,6 +663,8 @@ class AetherionGame {
         targetLook = this.sys.venator
           ? lerp3(this.sys.venator.pos, this.sys.blackHole.pos, 0.35)
           : this.sys.blackHole.pos;
+      } else if (this.sys.abandonedStation) {
+        targetLook = this.sys.abandonedStation.pos;
       } else if (this.gameMode === 'story' && isCeto && this.progress.storyStage === 'act1_approach') {
         targetLook = condorPos;
       } else if (this.sys.planets.length) {
@@ -679,7 +700,7 @@ class AetherionGame {
     this.progress.storyStage = 'act4_core';
     saveProgress(this.progress);
     const st = this.sys.station.pos;
-    const base = [st[0] - 4800, st[1] + 220, st[2] + 3000];
+    const base = [st[0] - 14000, st[1] + 900, st[2] + 11000];
     this.boss = {
       alive: true,
       name: 'НОСИТЕЛЬ «ОМЕГА»',
@@ -780,6 +801,7 @@ class AetherionGame {
     this._releaseInputs();
     this.gameMode = 'free';
     this.freeProgress = loadFreeProgress();
+    ensureCargoSlots(this.freeProgress);
     const stats = this.getActiveShipStats();
     this.ship = this._makeShipState();
     this.shipAlive = true;
@@ -1035,7 +1057,7 @@ class AetherionGame {
   // 3-Phase Gravitational Hyperjump
   triggerHyperjump(targetSysId = null) {
     if (this.mode !== 'space' || this.warping || this.entryState !== 'none' || !this.shipAlive) return;
-    const fallbackId = ['aetheris', 'ceto', 'kryon', 'theia'].find((id) => id !== this.sys.id) || 'ceto';
+    const fallbackId = ['aetheris', 'ceto', 'kryon', 'erebus', 'theia'].find((id) => id !== this.sys.id) || 'ceto';
     const targetId = targetSysId && SYSTEMS[targetSysId] && targetSysId !== this.sys.id ? targetSysId : fallbackId;
     // Start preloading destination sector GLBs immediately during the 4.5s hyperjump!
     this.renderer.ensureSystemAssets?.(SYSTEMS[targetId]);
@@ -1112,6 +1134,24 @@ class AetherionGame {
           this.audio.playSwarmStatic();
         }
       }
+
+      // 2.5. Rare Cargo Transports (scan [V] to intercept rare cargo directly into hold!)
+      for (const tr of this.worldTransports) {
+        if (!tr.alive || tr.scanned) continue;
+        if (len(sub(tr.pos, this.ship.pos)) < 2200) {
+          tr.scanned = true;
+          foundAnything = true;
+          this._grantLootCargo(tr.lootGoodId || 'stormcore', 180, 'СКАНЕР ТРАНСПОРТА');
+          for (const dr of this.drones) {
+            if (dr.alive && dr.convoyId && dr.convoyId === tr.convoyId) {
+              const conv = this.worldConvoys.find((c) => c.id === tr.convoyId);
+              if (conv) conv.engaged = true;
+            }
+          }
+          this.audio.playPickup();
+          break;
+        }
+      }
     } else if (this.mode === 'surface') {
       // 3. Planetary Suspended Aerial Telemetry Buoys!
       for (const b of this.aeroBuoys) {
@@ -1172,7 +1212,7 @@ class AetherionGame {
           dy = e.clientY - this.cruiseCam.lastPtr[1];
         }
         this.cruiseCam.lastPtr = [e.clientX, e.clientY];
-        this.cruiseCam.targetAzim += dx * 0.0058;
+        this.cruiseCam.targetAzim -= dx * 0.0058;
         this.cruiseCam.targetElev = clamp(this.cruiseCam.targetElev + dy * 0.0048, -1.12, 1.24);
         return;
       }
@@ -1206,9 +1246,22 @@ class AetherionGame {
       }
     }, { passive: false });
 
+    const retryBtn = document.getElementById('introRetryBtn');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const errEl = document.getElementById('introError');
+        if (errEl) errEl.hidden = true;
+        retryBtn.hidden = true;
+        if (typeof this.renderer.retryAllAssets === 'function') {
+          this.renderer.retryAllAssets();
+        }
+      });
+    }
+
     appEl.addEventListener('mousedown', (e) => {
       if (this.screen === 'intro') {
-        if (this.renderer.allAssetsReady || this.introTimer > 1.2) this.skipIntro();
+        if (this.renderer.allAssetsReady) this.skipIntro();
         return;
       }
       if (this.screen !== 'flight' || this.warping || !this.shipAlive || isUi(e)) return;
@@ -1235,7 +1288,7 @@ class AetherionGame {
       if (this.screen === 'intro') {
         if (!e.repeat && (k === 'Space' || k === 'Enter' || k === 'Escape')) {
           e.preventDefault();
-          if (this.renderer.allAssetsReady || this.introTimer > 0.8) this.skipIntro();
+          if (this.renderer.allAssetsReady) this.skipIntro();
         }
         return;
       }
@@ -2041,6 +2094,7 @@ class AetherionGame {
           if (sh.bumpCd <= 0) {
             sh.bumpCd = 0.75;
             this._damagePlayer(3);
+            this._onHullCollision();
           }
         };
         if (rXZ < 42 && Math.abs(dy) < 36) {
@@ -2442,20 +2496,24 @@ class AetherionGame {
       ...(this.sys.extraStations || []),
     ];
 
-    // 1. Arriving / departing & strafing LOD shuttles around EVERY station (Gangut, Argos, ISF, Kryon!)
+    // 1. Dense 14-18 no-name 3D ships (freighter, corvette, scout) arriving/departing & strafing around EVERY 15x station!
     let cIdx = 0;
     for (const st of stations) {
-      const count = st.useGangutHub ? 12 : 9;
+      const count = st.useGangutHub ? 18 : 14;
       for (let i = 0; i < count; i++) {
-        const isDockLane = i < 6;
+        const isDockLane = i < Math.floor(count * 0.45);
         const laneAng = (i / Math.max(1, count)) * TAU + r() * 0.45;
         const laneDir = unit([Math.cos(laneAng), (r() - 0.5) * 0.34, Math.sin(laneAng)]);
         const laneSide = unit(cross(laneDir, Y_AXIS));
-        const kind = i % 3 === 0 ? 'corvette' : 'scout';
-        const scale = kind === 'corvette' ? (0.48 + r() * 0.22) : (0.68 + r() * 0.34);
+        const kind = i % 5 === 0 ? 'freighter' : (i % 3 === 0 ? 'corvette' : 'scout');
+        const scale = kind === 'freighter'
+          ? (0.42 + r() * 0.23)
+          : kind === 'corvette'
+            ? (0.9 + r() * 0.3)
+            : (1.4 + r() * 0.6);
         const phase = r() * TAU;
         const tCycle = r();
-        const rad = isDockLane ? mix(360, 1850, tCycle) : (520 + r() * 1250);
+        const rad = isDockLane ? mix(4800, 22000, tCycle) : (5400 + r() * 10600);
         const initPos = add(st.pos, mul(laneDir, rad));
         this.ambientTraffic.push({
           mode: isDockLane ? 'dock_lane' : 'orbit',
@@ -2468,12 +2526,12 @@ class AetherionGame {
           trailCol: this._ambientPalette(cIdx++),
           tCycle,
           dirSign: i % 2 === 0 ? 1 : -1,
-          speed: isDockLane ? (72 + r() * 58) : (0.09 + r() * 0.11),
+          speed: isDockLane ? (240 + r() * 240) : ((i % 2 === 0 ? 1 : -1) * (0.022 + r() * 0.032)),
           orbitRad: rad,
           angle: laneAng,
-          heightOff: (r() - 0.5) * 380,
-          strafeAmp: 28 + r() * 44,
-          strafeFreq: 0.75 + r() * 0.7,
+          heightOff: (r() - 0.5) * 2600,
+          strafeAmp: 220 + r() * 340,
+          strafeFreq: 0.45 + r() * 0.55,
           phase,
           pos: initPos,
           basis: lookBasis(laneDir, Y_AXIS),
@@ -2483,27 +2541,27 @@ class AetherionGame {
       }
     }
 
-    // 2. Escort scouts & cruisers around Venator Star Destroyer overlooking the Black Hole!
+    // 2. 6 no-name strafing escort scouts & corvettes outside the 10x Venator hull (zero combat AI!)
     if (this.sys.venator) {
       const vp = this.sys.venator.pos;
-      for (let i = 0; i < 10; i++) {
-        const a = (i / 10) * TAU + r() * 0.3;
-        const rad = 760 + r() * 1200;
-        const kind = i % 3 === 0 ? 'corvette' : 'scout';
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU + r() * 0.3;
+        const rad = 6400 + r() * 3200;
+        const kind = i % 2 === 0 ? 'corvette' : 'scout';
         this.ambientTraffic.push({
           mode: 'orbit',
           anchor: [...vp],
           kind,
-          scale: kind === 'corvette' ? 0.65 : 0.9,
+          scale: kind === 'corvette' ? (0.95 + r() * 0.22) : (1.45 + r() * 0.48),
           trailCol: this._ambientPalette(cIdx++),
           angle: a,
           orbitRad: rad,
-          speed: (i % 2 === 0 ? 1 : -1) * (0.075 + r() * 0.09),
-          heightOff: (r() - 0.5) * 420,
-          strafeAmp: 46 + r() * 52,
-          strafeFreq: 0.65 + r() * 0.65,
+          speed: (i % 2 === 0 ? 1 : -1) * (0.028 + r() * 0.032),
+          heightOff: (r() - 0.5) * 1800,
+          strafeAmp: 240 + r() * 300,
+          strafeFreq: 0.5 + r() * 0.5,
           phase: r() * TAU,
-          pos: [vp[0] + Math.cos(a) * rad, vp[1] + (r() - 0.5) * 320, vp[2] + Math.sin(a) * rad],
+          pos: [vp[0] + Math.cos(a) * rad, vp[1] + (r() - 0.5) * 1200, vp[2] + Math.sin(a) * rad],
           basis: yawPitchRoll(a, 0, 0),
           trail: [],
           trailTick: 0,
@@ -2511,31 +2569,468 @@ class AetherionGame {
       }
     }
 
-    // 3. Free-roaming colorful deep-space commuters along star lanes!
-    const anchorBase = this.sys.station?.pos || this.sys.venator?.pos || this.sys.spawnPos;
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * TAU + 0.5;
-      const rad = 2600 + r() * 3400;
-      const kind = i % 2 === 0 ? 'corvette' : 'scout';
-      this.ambientTraffic.push({
-        mode: 'orbit',
-        anchor: [...anchorBase],
-        kind,
-        scale: kind === 'corvette' ? 0.62 : 0.85,
-        trailCol: this._ambientPalette(cIdx++),
-        angle: a,
-        orbitRad: rad,
-        speed: (i % 2 === 0 ? 1 : -1) * (0.045 + r() * 0.05),
-        heightOff: (r() - 0.5) * 650,
-        strafeAmp: 80 + r() * 70,
-        strafeFreq: 0.5 + r() * 0.45,
-        phase: r() * TAU,
-        pos: [anchorBase[0] + Math.cos(a) * rad, anchorBase[1] + (r() - 0.5) * 500, anchorBase[2] + Math.sin(a) * rad],
-        basis: yawPitchRoll(a, 0, 0),
-        trail: [],
-        trailTick: 0,
+    // 3. Free-roaming no-name deep-space commuters along active star lanes (skip in derelict Erebus)
+    const anchorBase = this.sys.station?.pos || this.sys.venator?.pos || null;
+    if (anchorBase) {
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * TAU + 0.5;
+        const rad = 12000 + r() * 14000;
+        const kind = i % 2 === 0 ? 'corvette' : 'scout';
+        this.ambientTraffic.push({
+          mode: 'orbit',
+          anchor: [...anchorBase],
+          kind,
+          scale: kind === 'corvette' ? 1.05 : 1.65,
+          trailCol: this._ambientPalette(cIdx++),
+          angle: a,
+          orbitRad: rad,
+          speed: (i % 2 === 0 ? 1 : -1) * (0.018 + r() * 0.022),
+          heightOff: (r() - 0.5) * 3200,
+          strafeAmp: 360 + r() * 280,
+          strafeFreq: 0.4 + r() * 0.4,
+          phase: r() * TAU,
+          pos: [anchorBase[0] + Math.cos(a) * rad, anchorBase[1] + (r() - 0.5) * 2400, anchorBase[2] + Math.sin(a) * rad],
+          basis: yawPitchRoll(a, 0, 0),
+          trail: [],
+          trailTick: 0,
+        });
+      }
+    }
+  }
+
+  _initAbandonedWreckage() {
+    const ab = this.sys.abandonedStation;
+    if (!ab || !Array.isArray(ab.parts)) return;
+    const r = rng((this.sys.seed || 666139) + 313);
+    this.abandonedDebris = [];
+    for (let i = 0; i < 48; i++) {
+      const part = ab.parts[i % ab.parts.length];
+      const pCenter = add(ab.pos, part.offset);
+      const ang = r() * TAU;
+      const dist = (part.radius || 2200) * (0.45 + r() * 0.95);
+      const yOff = (r() - 0.5) * 1800;
+      const pos = [pCenter[0] + Math.cos(ang) * dist, pCenter[1] + yOff, pCenter[2] + Math.sin(ang) * dist];
+      const scale = 6 + r() * 14;
+      const rotQ = basisToQ(yawPitchRoll(r() * TAU, (r() - 0.5) * 1.4, (r() - 0.5) * 1.4));
+      const chunk = {
+        alive: true,
+        persistent: true,
+        kind: 'boss',
+        archetypeId: 'bastion',
+        partIdx: i % 8,
+        anchorPos: [...pCenter],
+        orbitAng: ang,
+        orbitRad: dist,
+        orbitSpd: (r() - 0.5) * 0.04,
+        yOff,
+        pos,
+        vel: [0, 0, 0],
+        q: rotQ,
+        basis: qToBasis(rotQ),
+        angVel: [(r() - 0.5) * 0.35, (r() - 0.5) * 0.35, (r() - 0.5) * 0.35],
+        scale,
+        age: 0,
+        life: 999999,
+        smokeCd: 999,
+      };
+      this.abandonedDebris.push(chunk);
+    }
+
+    // Subtle cold derelict dust pockets around the 7 suspended fragments
+    for (let i = 0; i < ab.parts.length; i++) {
+      const part = ab.parts[i];
+      const pCenter = add(ab.pos, part.offset);
+      for (let k = 0; k < 2; k++) {
+        const a = r() * TAU;
+        const rad = 600 + r() * 1600;
+        this.spaceClouds.push({
+          pos: [pCenter[0] + Math.cos(a) * rad, pCenter[1] + (r() - 0.5) * 800, pCenter[2] + Math.sin(a) * rad],
+          radius: 540 + r() * 480,
+          col: k === 0 ? [0.22, 0.28, 0.38] : [0.44, 0.20, 0.14],
+          seed: r() * 180,
+        });
+      }
+    }
+  }
+
+  _stepAbandonedWreckage(dt) {
+    const ab = this.sys?.abandonedStation;
+    if (!ab || this.mode !== 'space') return;
+
+    for (const ch of this.abandonedDebris) {
+      ch.orbitAng += ch.orbitSpd * dt;
+      const nx = ch.anchorPos[0] + Math.cos(ch.orbitAng) * ch.orbitRad;
+      const ny = ch.anchorPos[1] + ch.yOff + Math.sin(this.time * 0.35 + ch.orbitAng) * 28;
+      const nz = ch.anchorPos[2] + Math.sin(ch.orbitAng) * ch.orbitRad;
+      ch.vel = mul(sub([nx, ny, nz], ch.pos), 1 / Math.max(0.01, dt));
+      ch.pos = [nx, ny, nz];
+      ch.q = qRotateLocal(ch.q, ch.angVel[1] * dt, ch.angVel[0] * dt, ch.angVel[2] * dt);
+      ch.basis = qToBasis(ch.q);
+    }
+
+    // Emit ambient drifting debris particles (PT.SOOT, PT.SPARK, PT.ASH) around nearby 7 parts!
+    this.abandonedParticleTick += dt;
+    if (this.abandonedParticleTick < 0.08) return;
+    this.abandonedParticleTick = 0;
+
+    const camPos = this.cam.pos;
+    for (const part of ab.parts || []) {
+      const pPos = add(ab.pos, part.offset);
+      const d = len(sub(pPos, camPos));
+      if (d > 5800) continue;
+      const spread = Math.min(part.radius || 2200, 1800);
+      const pRnd = [
+        pPos[0] + (Math.random() - 0.5) * spread,
+        pPos[1] + (Math.random() - 0.5) * spread * 0.6,
+        pPos[2] + (Math.random() - 0.5) * spread,
+      ];
+      const roll = Math.random();
+      if (roll < 0.45) {
+        this._puff(PT.SOOT, pRnd, 6.0 + Math.random() * 8.0, [(Math.random() - 0.5) * 10, (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 10], 2.5, 2.8 + Math.random() * 1.8);
+      } else if (roll < 0.80) {
+        this._puff(PT.ASH, pRnd, 1.4 + Math.random() * 1.8, [(Math.random() - 0.5) * 16, (Math.random() - 0.5) * 12, (Math.random() - 0.5) * 16], 0.1, 2.4 + Math.random() * 1.6);
+      } else {
+        this._puff(PT.SPARK, pRnd, 1.2 + Math.random() * 1.4, [(Math.random() - 0.5) * 28, (Math.random() - 0.5) * 28, (Math.random() - 0.5) * 28], 0, 1.0 + Math.random() * 0.8);
+      }
+    }
+  }
+
+  _grantLootCargo(goodId, fallbackCredits = 160, sourceLabel = 'ТРОФЕЙ') {
+    const good = ALL_GOODS.find((g) => g.id === goodId) || ALL_GOODS[0] || {
+      id: goodId || 'stormcore',
+      name: 'ШТОРМОВОЙ КОНДЕНСАТ',
+    };
+    if (this.gameMode === 'free' && this.freeProgress) {
+      const res = addCargoItem(this.freeProgress, good.id, this.sys.id, 0);
+      if (res && res.ok) {
+        saveFreeProgress(this.freeProgress);
+        this.ui.showToast(`${sourceLabel}: +1 ${good.name} В ТРЮМ`, 3.0);
+        return true;
+      }
+    }
+    this.addCredits(fallbackCredits);
+    this.ui.showToast(`${sourceLabel}: +${fallbackCredits} КР`, 2.8);
+    return false;
+  }
+
+  _initWorldConvoys() {
+    this.worldConvoys = [];
+    this.worldTransports = [];
+    if (this.sys.isBlackHoleSector) return;
+
+    const r = rng((this.sys.seed || 417293) + 8821);
+    const anchor = this.sys.station?.pos || this.sys.abandonedStation?.pos || this.sys.spawnPos;
+    const laneTargets = [
+      ...(this.sys.planets || []).map((p) => p.pos),
+      ...(this.sys.belts || []).map((b) => b.pos),
+    ];
+    if (!laneTargets.length) {
+      laneTargets.push(add(anchor, [60000, 3000, 45000]));
+    }
+
+    // 1. World 3-Fighter V-Formation Convoys (strictly separate from FreeEncounterManager isWaveEnemy!)
+    const convoyCount = this.sys.abandonedStation ? 1 : 2;
+    for (let c = 0; c < convoyCount; c++) {
+      const targetPt = laneTargets[c % laneTargets.length];
+      const startPt = c === 0
+        ? add(this.sys.spawnPos, [9500, 800, 8500])
+        : lerp3(anchor, targetPt, 0.35 + c * 0.2);
+      const endPt = lerp3(anchor, targetPt, 0.78);
+      const cid = `world_convoy_${this.sys.id}_${c}`;
+      const fwd = unit(sub(endPt, startPt));
+      const basis = lookBasis(fwd, Y_AXIS);
+      const right = basis[0], up = basis[1], back = basis[2];
+      const vOffsets = [
+        [0, 0, 0],
+        add(mul(right, -72), add(mul(up, 14), mul(back, -82))),
+        add(mul(right, 72), add(mul(up, -14), mul(back, -82))),
+      ];
+      const classes = ['gunship', 'interceptor', 'raider'];
+      const members = [];
+      for (let m = 0; m < 3; m++) {
+        const mPos = add(startPt, vOffsets[m]);
+        const dr = this._spawnDrone(mPos, startPt, false, classes[m]);
+        dr.isConvoy = true;
+        dr.isWaveEnemy = false;
+        dr.convoyId = cid;
+        dr.convoySlot = m;
+        dr.name = `КОНВОЙ · ${dr.name}`;
+        dr.basis = basis;
+        members.push(dr);
+      }
+      this.worldConvoys.push({
+        id: cid,
+        kind: 'fighter_convoy',
+        name: 'КОНВОЙ РЕЙДЕРОВ (3x)',
+        routeA: [...startPt],
+        routeB: [...endPt],
+        t: 0.08,
+        dirSign: 1,
+        speed: 130,
+        pos: [...startPt],
+        basis,
+        engaged: false,
+        members,
       });
     }
+
+    // 2. Rare Cargo Transports (freighter with HP, scan [V] & destroy looting + 2-fighter escort!)
+    const trGoods = this.sys.id === 'erebus'
+      ? ['swarm_shards', 'aether_cell']
+      : ['stormcore', 'aether_cell', 'unmarked_isotopes'];
+    const trStart = add(this.sys.spawnPos, [-8500, 1200, 11500]);
+    const trEnd = laneTargets[0];
+    const trId = `rare_tr_${this.sys.id}_0`;
+    const trFwd = unit(sub(trEnd, trStart));
+    const trBasis = lookBasis(trFwd, Y_AXIS);
+    const trObj = {
+      alive: true,
+      id: trId,
+      convoyId: trId,
+      isRareTransport: true,
+      isConvoy: true,
+      name: 'РЕДКИЙ ТРАНСПОРТНИК «ГЕРМЕС»',
+      kind: 'freighter',
+      faction: 'neutral',
+      scale: 0.95,
+      hp: 420,
+      maxHp: 420,
+      shield: 180,
+      maxShield: 180,
+      shieldDelay: 0,
+      lootGoodId: trGoods[Math.floor(r() * trGoods.length)],
+      scanned: false,
+      pos: [...trStart],
+      vel: mul(trFwd, 85),
+      basis: trBasis,
+      routeA: [...trStart],
+      routeB: [...trEnd],
+      t: 0.05,
+      dirSign: 1,
+      speed: 85,
+      phase: 0.4,
+    };
+    this.npcs.push(trObj);
+    this.worldTransports.push(trObj);
+
+    const trRight = trBasis[0];
+    const escMembers = [];
+    for (let e = 0; e < 2; e++) {
+      const sideOff = mul(trRight, (e === 0 ? -1 : 1) * 140);
+      const dr = this._spawnDrone(add(trStart, sideOff), trStart, false, e === 0 ? 'interceptor' : 'raider');
+      dr.isConvoy = true;
+      dr.isWaveEnemy = false;
+      dr.convoyId = trId;
+      dr.convoySlot = e + 1;
+      dr.name = `ОХРАНА · ${dr.name}`;
+      dr.basis = trBasis;
+      escMembers.push(dr);
+    }
+    this.worldConvoys.push({
+      id: trId,
+      kind: 'rare_transport',
+      name: trObj.name,
+      routeA: [...trStart],
+      routeB: [...trEnd],
+      t: 0.05,
+      dirSign: 1,
+      speed: 85,
+      pos: [...trStart],
+      basis: trBasis,
+      engaged: false,
+      transport: trObj,
+      members: escMembers,
+    });
+  }
+
+  _stepWorldConvoys(dt) {
+    if (this.mode !== 'space' || !this.worldConvoys.length) return;
+    for (const conv of this.worldConvoys) {
+      const tr = conv.transport;
+      if (conv.kind === 'rare_transport' && (!tr || !tr.alive)) continue;
+      const aliveMembers = (conv.members || []).filter((m) => m.alive);
+      if (conv.kind === 'fighter_convoy' && !aliveMembers.length) continue;
+
+      const span = Math.max(1000, len(sub(conv.routeB, conv.routeA)));
+      if (!conv.engaged || conv.kind === 'rare_transport') {
+        conv.t += (conv.speed / span) * dt * conv.dirSign;
+        if (conv.t >= 1.0) { conv.t = 1.0; conv.dirSign = -1; }
+        else if (conv.t <= 0.0) { conv.t = 0.0; conv.dirSign = 1; }
+        const nextPos = lerp3(conv.routeA, conv.routeB, conv.t);
+        const move = sub(nextPos, conv.pos);
+        const mLen = len(move);
+        conv.pos = nextPos;
+        if (mLen > 0.1) {
+          conv.basis = lookBasis(mul(move, 1 / mLen), Y_AXIS);
+        }
+        if (tr && tr.alive) {
+          tr.vel = mul(move, 1 / Math.max(0.01, dt));
+          tr.pos = [...conv.pos];
+          tr.basis = conv.basis;
+          if (tr.shieldDelay > 0) tr.shieldDelay -= dt;
+          else if (tr.shield < tr.maxShield) tr.shield = Math.min(tr.maxShield, tr.shield + 8 * dt);
+        }
+      }
+
+      // Engage convoy fighters when player comes within 2400 m
+      if (!conv.engaged && len(sub(this.ship.pos, conv.pos)) < 2400) {
+        conv.engaged = true;
+      }
+
+      // Update V-formation escort positions while unengaged
+      if (!conv.engaged) {
+        const right = conv.basis[0], up = conv.basis[1], fwd = conv.basis[2];
+        for (const m of aliveMembers) {
+          const slot = m.convoySlot || 0;
+          const off = slot === 0
+            ? [0, 0, 0]
+            : slot === 1
+              ? add(mul(right, -75), add(mul(up, 14), mul(fwd, -85)))
+              : add(mul(right, 75), add(mul(up, -14), mul(fwd, -85)));
+          const targetP = add(conv.pos, off);
+          m.home = [...conv.pos];
+          m.vel = mul(sub(targetP, m.pos), 1 / Math.max(0.01, dt));
+          m.pos = targetP;
+          m.basis = conv.basis;
+        }
+      } else {
+        for (const m of aliveMembers) {
+          m.home = [...conv.pos];
+        }
+      }
+    }
+  }
+
+  _damageTransport(tr, dmg, fromPlayer) {
+    if (!tr || !tr.alive) return;
+    tr.shieldDelay = 4.0;
+    let rem = dmg;
+    if ((tr.shield || 0) > 0) {
+      const abs = Math.min(tr.shield, rem);
+      tr.shield -= abs;
+      rem -= abs;
+    }
+    if (rem > 0) tr.hp -= rem;
+    if (fromPlayer) this.audio.playHit();
+    const conv = this.worldConvoys.find((c) => c.id === tr.convoyId);
+    if (conv) conv.engaged = true;
+    if (tr.hp <= 0) {
+      tr.alive = false;
+      this._spawnBreakup('ship', tr.pos, tr.vel || [0, 0, 0], tr.basis, tr.scale || 1.0);
+      this._spawnDuskExplosion(tr.pos, true);
+      if (fromPlayer) {
+        this._grantLootCargo(tr.lootGoodId || 'aether_cell', 240, 'ДОБЫЧА С ТРАНСПОРТА');
+      }
+    }
+  }
+
+  _onHullCollision() {
+    if (this.gameMode !== 'free' || !this.freeProgress) return;
+    const res = rollCollisionCargoLoss(this.freeProgress, 0.30);
+    const lost = res && (res.lost || (res.name ? res : null));
+    if (lost) {
+      saveFreeProgress(this.freeProgress);
+      this.ui?.showToast(`СТОЛКНОВЕНИЕ · ПОТЕРЯН ГРУЗ: ${lost.name || lost.id}`, 3.2);
+    }
+  }
+
+  _getStationCollisionBounds(stObj) {
+    if (!stObj) return { radLim: 2250, hLim: 4200 };
+    if (stObj.useGangutHub || stObj.glbKey === 'gangutHub') return { radLim: 4400, hLim: 2450 };
+    if (stObj.glbKey === 'stationKryon') return { radLim: 4850, hLim: 4450 };
+    if (stObj.glbKey === 'stationOuter') return { radLim: 3250, hLim: 4250 };
+    if (stObj.glbKey === 'stationIsf') return { radLim: 2250, hLim: 4200 };
+    return { radLim: 2250, hLim: 4200 };
+  }
+
+  _testVenatorHull(worldPos, extraMargin = 0) {
+    const ven = this.sys?.venator;
+    if (!ven) return null;
+    const vBasis = getVenatorBasis(this.sys);
+    const rel = sub(worldPos, ven.pos);
+    const lx = dot(rel, vBasis[0]);
+    const ly = dot(rel, vBasis[1]);
+    const lz = dot(rel, vBasis[2]);
+
+    // venator_destroyer.glb has a baked 12.75 deg yaw & X-centroid offset (+565m) after recentering
+    const yaw = 12.75 * (Math.PI / 180);
+    const ca = Math.cos(yaw);
+    const sa = Math.sin(yaw);
+    const vx = lx * ca - lz * sa - 565;
+    const vz = lx * sa + lz * ca;
+    const vy = ly;
+
+    const zMin = -5080 - extraMargin;
+    const zMax = 5320 + extraMargin;
+    if (vz <= zMin || vz >= zMax) return null;
+
+    // Wedge half-width: stern (-5080..-2900) widens 680 -> 2500, main wedge (-2900..+5320) tapers 2500 -> 440
+    const halfW = (vz < -2900
+      ? mix(2500, 680, clamp((-2900 - vz) / 2180, 0, 1))
+      : mix(440, 2500, clamp((5320 - vz) / 8220, 0, 1))) + extraMargin;
+
+    // Main hull vertical bounds follow the GLB's deck camber from low stern to raised prow
+    const hullYMin = (vz < -2900
+      ? -1230
+      : mix(-1200, -90, clamp((vz + 2900) / 8220, 0, 1))) - extraMargin;
+    const hullYMax = (vz < -2900
+      ? mix(-430, 190, clamp((vz + 5080) / 2180, 0, 1))
+      : mix(190, 340, clamp((vz + 2900) / 8220, 0, 1))) + extraMargin;
+    const inMain = Math.abs(vx) < halfW && vy > hullYMin && vy < hullYMax;
+
+    // Dorsal bridge tower: vx in [-240, +620], vy in [hullYMax..1230], vz in [-2800, -820]
+    const twMinX = -240 - extraMargin;
+    const twMaxX = 620 + extraMargin;
+    const twMaxY = 1230 + extraMargin;
+    const twMinZ = -2800 - extraMargin;
+    const twMaxZ = -820 + extraMargin;
+    const inTower = vx > twMinX && vx < twMaxX && vy >= hullYMax - extraMargin && vy < twMaxY && vz > twMinZ && vz < twMaxZ;
+
+    if (!inMain && !inTower) return null;
+
+    let nx = 0;
+    let ny = 0;
+    let nz = 0;
+    let pen = 10;
+    if (inTower && vy >= hullYMax) {
+      const px0 = vx - twMinX;
+      const px1 = twMaxX - vx;
+      const py1 = twMaxY - vy;
+      const pz0 = vz - twMinZ;
+      const pz1 = twMaxZ - vz;
+      const minP = Math.min(px0, px1, py1, pz0, pz1);
+      pen = minP;
+      if (minP === px0) nx = -1;
+      else if (minP === px1) nx = 1;
+      else if (minP === py1) ny = 1;
+      else if (minP === pz0) nz = -1;
+      else nz = 1;
+    } else {
+      const px = halfW - Math.abs(vx);
+      const py0 = vy - hullYMin;
+      const py1 = hullYMax - vy;
+      const pz0 = vz - zMin;
+      const pz1 = zMax - vz;
+      const minP = Math.min(px, py0, py1, pz0, pz1);
+      pen = minP;
+      if (minP === px) nx = vx >= 0 ? 1 : -1;
+      else if (minP === py0) ny = -1;
+      else if (minP === py1) ny = 1;
+      else if (minP === pz0) nz = -1;
+      else nz = 1;
+    }
+
+    const localN = [nx * ca + nz * sa, ny, -nx * sa + nz * ca];
+    const worldN = unit(rotateMat3(vBasis, localN));
+    return { worldN, pen };
+  }
+
+  _closestPointOnSegment(a, b, p) {
+    const ab = sub(b, a);
+    const ab2 = dot(ab, ab);
+    const t = ab2 > 1e-6 ? clamp(dot(sub(p, a), ab) / ab2, 0, 1) : 0;
+    const pt = add(a, mul(ab, t));
+    return { pt, t, dist: len(sub(p, pt)) };
   }
 
   _initSurfaceAmbientTraffic(planet, data) {
@@ -2585,7 +3080,7 @@ class AetherionGame {
       let bank = 0;
 
       if (tr.mode === 'dock_lane') {
-        const laneSpan = 1650;
+        const laneSpan = 17200;
         tr.tCycle += (tr.speed / laneSpan) * dt * tr.dirSign;
         if (tr.tCycle > 1.0) {
           tr.tCycle = 1.0;
@@ -2596,7 +3091,7 @@ class AetherionGame {
           tr.dirSign = 1;
           tr.trail.length = 0;
         }
-        const distR = mix(360, 1920, tr.tCycle);
+        const distR = mix(4800, 22000, tr.tCycle);
         const sLat = Math.sin(t * tr.strafeFreq + tr.phase) * tr.strafeAmp * smooth(0.05, 0.35, tr.tCycle);
         const sVert = Math.cos(t * tr.strafeFreq * 0.72 + tr.phase) * (tr.strafeAmp * 0.6);
         nextPos = add(
@@ -2666,13 +3161,14 @@ class AetherionGame {
     // Only propose random cruise signals while cruising in open deep space away from planets/star/station/black hole!
     if (this.ship.cruise < 0.55 || this.sys.isBlackHoleSector) return;
     const sh = this.ship;
-    if (this.sys.station && len(sub(sh.pos, this.sys.station.pos)) < 5500) return;
+    if (this.sys.station && len(sub(sh.pos, this.sys.station.pos)) < 25000) return;
     for (const exSt of (this.sys.extraStations || [])) {
-      if (len(sub(sh.pos, exSt.pos)) < 5500) return;
+      if (len(sub(sh.pos, exSt.pos)) < 25000) return;
     }
-    if (this.sys.star && len(sub(sh.pos, this.sys.star.pos)) < this.sys.star.dangerRadius + 3000) return;
+    if (this.sys.abandonedStation && len(sub(sh.pos, this.sys.abandonedStation.pos)) < 25000) return;
+    if (this.sys.star && len(sub(sh.pos, this.sys.star.pos)) < this.sys.star.dangerRadius + 25000) return;
     for (const pl of this.sys.planets) {
-      if (len(sub(sh.pos, pl.pos)) < pl.atmoRadius + 4500) return;
+      if (len(sub(sh.pos, pl.pos)) < pl.atmoRadius + 18000) return;
     }
 
     this.cruiseEventCooldown -= dt;
@@ -2703,6 +3199,8 @@ class AetherionGame {
     // Clear previous expired encounter entities cleanly
     this.drones = this.drones.filter((d) => !d.encounterId);
     this.npcs = this.npcs.filter((n) => !n.encounterId);
+    this.worldConvoys = this.worldConvoys.filter((c) => !c.encounterId);
+    this.worldTransports = this.worldTransports.filter((t) => !t.encounterId);
 
     const enc = { id: evId, kind: ev.type.id, label: ev.type.short, pos: center, resolved: false };
 
@@ -2763,6 +3261,61 @@ class AetherionGame {
       }
       if (this.gameMode === 'free') this.encounters.linkCruiseEncounter(enc, spawned);
       this.ui.pushRadio('keller', 'ПАТРУЛЬ СЕКТОРА', 'Вышли прямо на рейдеров у пояса! Помоги добить дронов, пилот!', 5.6);
+    } else if (ev.type.id === 'convoy_ambush') {
+      const basis = lookBasis(sh.flightBasis[2], Y_AXIS);
+      const classes = ['gunship', 'interceptor', 'raider'];
+      const vOffsets = [[0, 0, 0], add(mul(right, -75), mul(up, 14)), add(mul(right, 75), mul(up, -14))];
+      const members = [];
+      for (let i = 0; i < 3; i++) {
+        const dr = this._spawnDrone(add(center, vOffsets[i]), center, false, classes[i]);
+        dr.encounterId = evId;
+        dr.isConvoy = true;
+        dr.isWaveEnemy = false;
+        dr.convoyId = evId;
+        dr.convoySlot = i;
+        dr.name = `КОНВОЙ · ${dr.name}`;
+        dr.basis = basis;
+        members.push(dr);
+      }
+      this.worldConvoys.push({
+        id: evId, encounterId: evId, kind: 'fighter_convoy', name: 'ПИРАТСКИЙ КОНВОЙ (3x)',
+        routeA: [...center], routeB: add(center, mul(sh.flightBasis[2], 12000)),
+        t: 0, dirSign: 1, speed: 120, pos: [...center], basis, engaged: true, members,
+      });
+      this.ui.pushRadio('keller', 'ТРЕВОГА · КОНВОЙ', 'Перехвачен боевой клин из трёх истребителей! Уничтожь конвой за награду и трофеи!', 5.8);
+    } else if (ev.type.id === 'rare_transport') {
+      const trBasis = lookBasis(sh.flightBasis[2], Y_AXIS);
+      const trObj = {
+        alive: true, id: `${evId}_tr`, encounterId: evId, convoyId: evId,
+        isRareTransport: true, isConvoy: true,
+        name: 'РЕДКИЙ ТРАНСПОРТНИК «ОРИОН-7»', kind: 'freighter', faction: 'neutral',
+        scale: 0.95, hp: 420, maxHp: 420, shield: 180, maxShield: 180, shieldDelay: 0,
+        lootGoodId: 'aether_cell', scanned: false,
+        pos: [...center], vel: mul(sh.flightBasis[2], 70), basis: trBasis,
+        routeA: [...center], routeB: add(center, mul(sh.flightBasis[2], 14000)),
+        t: 0, dirSign: 1, speed: 70, phase: 0,
+      };
+      this.npcs.push(trObj);
+      this.worldTransports.push(trObj);
+      const esc = [];
+      for (let i = 0; i < 2; i++) {
+        const dr = this._spawnDrone(add(center, mul(right, (i === 0 ? -1 : 1) * 145)), center, false, i === 0 ? 'interceptor' : 'raider');
+        dr.encounterId = evId;
+        dr.isConvoy = true;
+        dr.isWaveEnemy = false;
+        dr.convoyId = evId;
+        dr.convoySlot = i + 1;
+        dr.name = `ОХРАНА · ${dr.name}`;
+        dr.basis = trBasis;
+        esc.push(dr);
+      }
+      this.worldConvoys.push({
+        id: evId, encounterId: evId, kind: 'rare_transport', name: trObj.name,
+        routeA: [...center], routeB: add(center, mul(sh.flightBasis[2], 14000)),
+        t: 0, dirSign: 1, speed: 70, pos: [...center], basis: trBasis,
+        engaged: false, transport: trObj, members: esc,
+      });
+      this.ui.pushRadio('ariadne', 'АРИАДНА · ТРАНСПОРТ', 'Редкий грузовой транспортник на маршруте! Просканируй [V] или перехвати конвой ради редкого груза.', 6.0);
     } else {
       // swarm_anomaly
       this.blackBoxes.push({
@@ -2789,7 +3342,7 @@ class AetherionGame {
   _stepActiveEncounter(dt) {
     const enc = this.activeEncounter;
     if (!enc || enc.resolved || this.mode !== 'space') return;
-    if (len(sub(this.ship.pos, enc.pos)) > 8500) {
+    if (len(sub(this.ship.pos, enc.pos)) > 16000) {
       this.activeEncounter = null;
       return;
     }
@@ -2805,6 +3358,20 @@ class AetherionGame {
         this.audio.playPickup();
         this.ui.showToast('СОБЫТИЕ ЗАВЕРШЕНО · ЩИТЫ И ОБШИВКА ВОССТАНОВЛЕНЫ!', 3.6);
         this.ui.pushRadio('keller', 'ЭФИР · БЛАГОДАРНОСТЬ', 'Угроза снята! Передаём тебе ремонтный импульс — чистого космоса, пилот.', 5.4);
+      }
+    } else if (enc.kind === 'convoy_ambush') {
+      const left = this.drones.filter((d) => d.alive && d.encounterId === enc.id).length;
+      if (left === 0) {
+        enc.resolved = true;
+        this._grantLootCargo('pirate_decoders', 180, 'КОНВОЙ УНИЧТОЖЕН');
+        this.audio.playPickup();
+      }
+    } else if (enc.kind === 'rare_transport') {
+      const tr = this.worldTransports.find((t) => t.encounterId === enc.id);
+      if (tr && (!tr.alive || tr.scanned)) {
+        enc.resolved = true;
+        if (this.gameMode === 'free') this.addCredits(100);
+        this.audio.playPickup();
       }
     } else {
       const pendingBb = this.blackBoxes.some((b) => b.encounterId === enc.id && !b.scanned);
@@ -2840,7 +3407,7 @@ class AetherionGame {
     const stPos = this.sys.station ? this.sys.station.pos : (this.sys.venator ? this.sys.venator.pos : [0, 0, 0]);
 
     for (const npc of this.npcs) {
-      if (!npc.alive) continue;
+      if (!npc.alive || npc.isRareTransport) continue;
       if (npc.drifting) {
         // Silent derelict Condor rolls almost imperceptibly in zero-G
         const a = 0.75 + Math.sin(this.time * 0.06) * 0.08;
@@ -3046,11 +3613,12 @@ class AetherionGame {
       }
     }
     this.nearStationObj = closestSt && this.mode === 'space' && this.entryState === 'none' && !this.warping
-      && closestStD < ((closestSt.dockRadius || 650) + 460) ? closestSt : null;
+      && closestStD < ((closestSt.dockRadius || 6500) + 460) ? closestSt : null;
     this.nearStation = !!this.nearStationObj;
-    if (closestSt && this.mode === 'space' && closestStD < (closestSt.dockRadius || 650)) {
-      this.ship.armor = Math.min(SHIP_SPEC.maxArmor, this.ship.armor + dt * 28);
-      this.ship.hull = Math.min(SHIP_SPEC.maxHull, this.ship.hull + dt * 28);
+    if (closestSt && this.mode === 'space' && closestStD < (closestSt.dockRadius || 6500)) {
+      const stats = this.getActiveShipStats();
+      this.ship.armor = Math.min(stats.maxArmor, this.ship.armor + dt * 28);
+      this.ship.hull = Math.min(stats.maxHull, this.ship.hull + dt * 28);
     }
 
     // Atmospheric radio & ghostly 11-second echoes (Story mode only — keep Free Flight ultra-clean!)
@@ -3187,9 +3755,8 @@ class AetherionGame {
         );
       }
     } else if (kind === 'metal') {
-      // Metallic ricochet plasma sparks + brief hot core flash on station/ship hull!
-      this._puff(PT.RING, pos, 2.2, [0, 0, 0], 18, 0.24);
-      this._puff(PT.FIRE, pos, 2.2, [0, 0, 0], 5.5, 0.22);
+      // Metallic ricochet plasma sparks + compact shock ring (zero PT.FIRE flash!)
+      this._puff(PT.RING, pos, 1.9, [0, 0, 0], 14, 0.22);
       for (let i = 0; i < 8; i++) {
         const a = Math.random() * TAU;
         const el = (Math.random() - 0.5) * 2.2;
@@ -3205,18 +3772,8 @@ class AetherionGame {
         );
       }
     } else {
-      // Terrain / rock / tree impact: micro fire burst + flying sparks + dust plume + ground flash ring!
+      // Terrain / rock / tree impact: flying sparks + dust plume + ground flash ring (zero PT.FIRE!)
       this._spawnSurfaceBlast(pos, false, false);
-      for (let i = 0; i < 2; i++) {
-        this._puff(
-          PT.FIRE,
-          [pos[0] + (Math.random() - 0.5) * 1.8, pos[1] + 0.8, pos[2] + (Math.random() - 0.5) * 1.8],
-          2.0 + Math.random() * 1.6,
-          [(Math.random() - 0.5) * 10, 6 + Math.random() * 9, (Math.random() - 0.5) * 10],
-          5.0,
-          0.30 + Math.random() * 0.22,
-        );
-      }
       for (let i = 0; i < 6; i++) {
         const a = Math.random() * TAU;
         const spd = 14 + Math.random() * 28;
@@ -3255,11 +3812,11 @@ class AetherionGame {
       sh.overheated = true;
       this.ui.showToast('ПЕРЕГРЕВ ОРУДИЙ!', 1.2);
     }
-    this.muzzleGlow = 1.0;
+    this.muzzleGlow = 0;
     const fwd = sh.basis[2];
     const boltVel = add(sh.vel, mul(fwd, 780));
     const muzzles = stats.muzzles || [[-2.15, -0.18, 3.6], [2.15, -0.18, 3.6]];
-    const zLead = this.cameraMode === 1 ? 1.8 : 0.4;
+    const zLead = this.cameraMode === 1 ? 2.1 : 0.0;
     for (const mOff of muzzles) {
       const muzzle = add(sh.pos, rotateMat3(sh.basis, [mOff[0], mOff[1], mOff[2] + zLead]));
       this.projectiles.push({
@@ -3267,10 +3824,6 @@ class AetherionGame {
         pos: muzzle, spawnPos: [...muzzle], dist: 0,
         vel: boltVel, damage: stats.damage, life: 1.85,
       });
-      // Crisp brief muzzle flash outside wings (never clipped into cockpit!)
-      if (this.cameraMode !== 1) {
-        this._puff(PT.FIRE, muzzle, 1.35, add(sh.vel, mul(fwd, 32)), 2.2, 0.085);
-      }
     }
     this.audio.playLaser();
   }
@@ -3307,6 +3860,10 @@ class AetherionGame {
     for (const dr of this.drones) {
       const bonus = this.lockedEnemy?.obj === dr ? 0.45 : 0.8;
       consider(dr, 'drone', null, bonus);
+    }
+    for (const tr of this.worldTransports) {
+      const bonus = this.lockedEnemy?.obj === tr ? 0.45 : 0.85;
+      consider(tr, 'transport', null, bonus);
     }
 
     this.missileRailFlip *= -1;
@@ -3371,6 +3928,7 @@ class AetherionGame {
   _stepDebris(dt) {
     for (const db of this.debris) {
       if (!db.alive) continue;
+      if (db.persistent) continue;
       db.age += dt;
       if (db.age >= db.life) { db.alive = false; continue; }
       if (this.mode === 'surface') db.vel[1] -= 22 * dt;
@@ -3407,6 +3965,10 @@ class AetherionGame {
   _damageEnemy(dr, dmg, fromPlayer) {
     if (!dr || !dr.alive) return;
     dr.shieldDelay = 4.2;
+    if (dr.isConvoy && dr.convoyId) {
+      const conv = this.worldConvoys.find((c) => c.id === dr.convoyId);
+      if (conv) conv.engaged = true;
+    }
     let rem = dmg;
     if ((dr.shield || 0) > 0) {
       const abs = Math.min(dr.shield, rem);
@@ -3422,7 +3984,13 @@ class AetherionGame {
       this._spawnBreakup(breakupKind, dr.pos, dr.vel, dr.basis, dr.scale || 1.35);
       this._spawnDuskExplosion(dr.pos, true);
       if (this.gameMode === 'free' && fromPlayer) {
-        this.addCredits(35);
+        this.addCredits(dr.isConvoy ? 50 : 35);
+        if (dr.isConvoy && dr.convoyId) {
+          const conv = this.worldConvoys.find((c) => c.id === dr.convoyId);
+          if (conv && conv.kind === 'fighter_convoy' && conv.members.every((m) => !m.alive)) {
+            this._grantLootCargo('pirate_decoders', 140, 'ТРОФЕИ КОНВОЯ');
+          }
+        }
       }
     }
   }
@@ -3551,7 +4119,7 @@ class AetherionGame {
     const sh = this.ship;
     if (this.boss?.alive && this.mode === 'space') {
       const dBoss = len(sub(this.boss.pos, sh.pos));
-      if (dBoss < 4600) {
+      if (dBoss < 12000) {
         out.push({
           kind: 'boss',
           id: `boss_${this.boss.archetypeId || 'core'}`,
@@ -3566,7 +4134,8 @@ class AetherionGame {
       const dr = this.drones[i];
       if (!dr.alive) continue;
       const d = len(sub(dr.pos, sh.pos));
-      if (d < 4200) {
+      const maxRange = (dr.isConvoy || dr.isRareTransport) ? 18000 : 8000;
+      if (d < maxRange) {
         out.push({
           kind: 'drone',
           id: dr._lockId || (dr._lockId = `dr_${i}_${Math.round(dr.phase * 1000)}`),
@@ -3575,6 +4144,22 @@ class AetherionGame {
           vel: dr.vel || [0, 0, 0],
           dist: d,
         });
+      }
+    }
+    if (this.mode === 'space') {
+      for (const tr of this.worldTransports) {
+        if (!tr.alive) continue;
+        const d = len(sub(tr.pos, sh.pos));
+        if (d < 18000) {
+          out.push({
+            kind: 'transport',
+            id: tr.id,
+            obj: tr,
+            pos: tr.pos,
+            vel: tr.vel || [0, 0, 0],
+            dist: d,
+          });
+        }
       }
     }
     return out;
@@ -3658,12 +4243,29 @@ class AetherionGame {
         totalEnemies: allCount,
       };
     }
+    if (t.kind === 'transport') {
+      const tr = t.obj;
+      return {
+        kind: 'transport',
+        name: tr.name || 'РЕДКИЙ ТРАНСПОРТНИК',
+        sub: tr.scanned ? 'ГРУЗ ПРОСКАНИРОВАН · УНИЧТОЖИТЬ' : 'РЕДКИЙ ГРУЗ · СКАН [V] ИЛИ ЗАХВАТ',
+        pos: tr.pos,
+        vel: tr.vel || [0, 0, 0],
+        dist: len(sub(tr.pos, this.ship.pos)),
+        hp: Math.max(0, tr.hp),
+        maxHp: Math.max(1, tr.maxHp),
+        shield: Math.max(0, tr.shield || 0),
+        maxShield: Math.max(0, tr.maxShield || 0),
+        isBoss: false,
+        totalEnemies: allCount,
+      };
+    }
     const dr = t.obj;
     const roleMap = { interceptor: 'БЫСТРЫЙ ПЕРЕХВАТЧИК', gunship: 'ТЯЖЁЛЫЙ ШТУРМОВИК', drone: 'БОЕВОЙ ДРОН' };
     return {
       kind: 'drone',
       name: dr.name || 'ДРОН-РЕЙДЕР',
-      sub: roleMap[dr.archetype] || (dr.isWaveEnemy ? 'ВОЛНА УГРОЗЫ' : 'ВРАЖЕСКИЙ КОНТАКТ'),
+      sub: dr.isConvoy ? 'КОНВОЙ · БОЕВОЙ КЛИН' : (roleMap[dr.archetype] || (dr.isWaveEnemy ? 'ВОЛНА УГРОЗЫ' : 'ВРАЖЕСКИЙ КОНТАКТ')),
       pos: dr.pos,
       vel: dr.vel || [0, 0, 0],
       dist: len(sub(dr.pos, this.ship.pos)),
@@ -3694,6 +4296,11 @@ class AetherionGame {
     const candidates = [];
     for (const dr of this.drones) {
       if (dr.alive) candidates.push({ pos: dr.pos, vel: dr.vel, obj: dr, bias: 1.0 });
+    }
+    if (this.mode === 'space') {
+      for (const tr of this.worldTransports) {
+        if (tr.alive) candidates.push({ pos: tr.pos, vel: tr.vel, obj: tr, bias: 1.05 });
+      }
     }
     if (this.boss?.alive && this.mode === 'space') {
       if (Array.isArray(this.boss.zones)) {
@@ -3731,9 +4338,11 @@ class AetherionGame {
         sh.bumpCd = 0.65;
         this._spawnDuskExplosion(add(sh.pos, mul(normal, -3.5)), false, true);
         this._damagePlayer(dmg);
+        this._onHullCollision();
       }
     };
 
+    // 1. 15x Orbital Space Stations
     const allStations = [
       ...(this.sys.station ? [this.sys.station] : []),
       ...(this.sys.extraStations || []),
@@ -3742,20 +4351,34 @@ class AetherionGame {
       const st = stObj.pos;
       const dx = sh.pos[0] - st[0], dy = sh.pos[1] - st[1], dz = sh.pos[2] - st[2];
       const rXZ = Math.hypot(dx, dz);
-      if (stObj.useGangutHub || stObj.glbKey) {
-        const radLim = stObj.useGangutHub ? 155 : 170;
-        const hLim = stObj.useGangutHub ? 175 : 220;
-        if (rXZ < radLim && Math.abs(dy) < hLim) {
-          const radPen = radLim - rXZ, verPen = hLim - Math.abs(dy);
-          if (verPen < radPen) bounce([0, dy >= 0 ? 1 : -1, 0], verPen + 2, 6);
-          else bounce(rXZ > 1 ? [dx / rXZ, 0, dz / rXZ] : [1, 0, 0], radPen + 2, 6);
+      const { radLim, hLim } = this._getStationCollisionBounds(stObj);
+      if (rXZ < radLim && Math.abs(dy) < hLim) {
+        const radPen = radLim - rXZ, verPen = hLim - Math.abs(dy);
+        if (verPen < radPen) bounce([0, dy >= 0 ? 1 : -1, 0], verPen + 8, 8);
+        else bounce(rXZ > 1 ? [dx / rXZ, 0, dz / rXZ] : [1, 0, 0], radPen + 8, 8);
+      }
+    }
+
+    // 2. 10x Venator Destroyer OBB (Tapered Wedge Hull + Dorsal Bridge Tower)
+    if (this.sys.venator) {
+      const vHit = this._testVenatorHull(sh.pos, 10);
+      if (vHit) {
+        bounce(vHit.worldN, vHit.pen + 8, 10);
+      }
+    }
+
+    // 3. 7-Part Fractured Abandoned Station (System Erebus)
+    if (this.sys.abandonedStation?.parts) {
+      const ab = this.sys.abandonedStation;
+      for (const part of ab.parts) {
+        const pPos = add(ab.pos, part.offset);
+        const rel = sub(sh.pos, pPos);
+        const d = len(rel);
+        const minR = (part.radius || 2200) + 10;
+        if (d < minR) {
+          bounce(d > 0.1 ? mul(rel, 1 / d) : [0, 1, 0], minR - d + 6, 8);
+          break;
         }
-      } else if (rXZ < 76 && Math.abs(dy) < 252) {
-        bounce(rXZ > 1 ? [dx / rXZ, 0, dz / rXZ] : [1, 0, 0], 77 - rXZ, 6);
-      } else if (Math.abs(rXZ - 202) < 28 && Math.abs(dy) < 24) {
-        const rp = 28 - Math.abs(rXZ - 202), vp = 24 - Math.abs(dy);
-        if (vp < rp) bounce([0, dy >= 0 ? 1 : -1, 0], vp + 1, 6);
-        else bounce([(dx / Math.max(1, rXZ)) * (rXZ >= 202 ? 1 : -1), 0, (dz / Math.max(1, rXZ)) * (rXZ >= 202 ? 1 : -1)], rp + 1, 6);
       }
     }
 
@@ -3763,7 +4386,7 @@ class AetherionGame {
       if (!npc.alive || npc.kind !== 'freighter') continue;
       const rel = sub(sh.pos, npc.pos);
       const d = len(rel);
-      if (d < 50) { bounce(unit(rel), 51 - d, 5); break; }
+      if (d < 52) { bounce(d > 0.1 ? mul(rel, 1 / d) : [0, 1, 0], 54 - d, 5); break; }
     }
 
     for (const a of this.asteroids) {
@@ -3792,15 +4415,17 @@ class AetherionGame {
     let best = null;
     let bestAlign = -1;
     const candidates = [
-      ...(this.sys.station ? [{ id: this.sys.station.id, kind: 'station', name: this.sys.station.name, obj: this.sys.station, rad: 360 }] : []),
-      ...(this.sys.extraStations || []).map((stObj) => ({ id: stObj.id, kind: 'station', name: stObj.name, obj: stObj, rad: 360 })),
-      ...(this.sys.venator ? [{ id: this.sys.venator.id, kind: 'station', name: this.sys.venator.name, obj: { ...this.sys.venator, dockRadius: 1200 }, rad: 560 }] : []),
+      ...(this.sys.station ? [{ id: this.sys.station.id, kind: 'station', name: this.sys.station.name, obj: this.sys.station, rad: 3800 }] : []),
+      ...(this.sys.extraStations || []).map((stObj) => ({ id: stObj.id, kind: 'station', name: stObj.name, obj: stObj, rad: 3600 })),
+      ...(this.sys.venator ? [{ id: this.sys.venator.id, kind: 'venator', name: this.sys.venator.name, obj: { ...this.sys.venator, dockRadius: this.sys.venator.dockRadius || 8500 }, rad: 5600 }] : []),
+      ...(this.sys.abandonedStation ? [{ id: this.sys.abandonedStation.id, kind: 'abandonedStation', name: this.sys.abandonedStation.name, obj: this.sys.abandonedStation, rad: 5600 }] : []),
       ...this.sys.planets.map((pl) => ({ id: pl.id, kind: 'planet', name: pl.name, obj: pl, rad: pl.radius })),
     ];
     for (const c of candidates) {
       const rel = sub(c.obj.pos, this.cam.pos);
       const d = len(rel);
-      if (c.kind === 'station' && d < c.obj.dockRadius * 1.15) continue;
+      if ((c.kind === 'station' || c.kind === 'venator') && d < c.obj.dockRadius * 1.15) continue;
+      if (c.kind === 'abandonedStation' && d < 6800) continue;
       if (c.kind === 'planet' && d < c.obj.atmoRadius * 0.98) continue;
       const align = dot(unit(rel), fwd);
       const angRad = c.kind === 'planet' ? Math.max(0.10, Math.atan2(c.rad * 1.15, Math.max(1, d)) + 0.045) : 0.11;
@@ -3835,6 +4460,8 @@ class AetherionGame {
 
     this._stepNpcs(dt);
     this._stepAmbientTraffic(dt);
+    this._stepAbandonedWreckage(dt);
+    this._stepWorldConvoys(dt);
     this._stepDebris(dt);
     this._stepParticles(dt);
     this._stepSurfaceBlasts(dt);
@@ -3936,12 +4563,12 @@ class AetherionGame {
         }
       }
 
-      // Silky-Smooth Spherical Tangent Star Auto-Avoidance (continuous ramp from safeR+18km, ZERO sudden snaps!)
+      // Silky-Smooth Spherical Tangent Star Auto-Avoidance (continuous ramp from safeR+180km, ZERO sudden snaps!)
       let desiredCourseDir = null;
       if (this.mode === 'space' && sh.cruiseOn && this.sys.star && this.entryState === 'none') {
         const star = this.sys.star;
-        const safeR = star.dangerRadius + 3800;
-        const softZone = safeR + 18000;
+        const safeR = star.dangerRadius + 24000;
+        const softZone = safeR + 180000;
         const toStar = sub(star.pos, sh.pos);
         const dStar = len(toStar);
         const refDir = this.cruiseTarget ? unit(sub(this.cruiseTarget.obj.pos, sh.pos)) : sh.flightBasis[2];
@@ -3950,7 +4577,7 @@ class AetherionGame {
         const perpDist = len(perpVec);
         const targetCloser = !!(this.cruiseTarget && len(sub(this.cruiseTarget.obj.pos, sh.pos)) < proj - safeR);
 
-        if (!targetCloser && ((proj > 0 && proj < 110000 && perpDist < softZone) || (dStar < softZone && proj > -2000))) {
+        if (!targetCloser && ((proj > 0 && proj < 1100000 && perpDist < softZone) || (dStar < softZone && proj > -20000))) {
           const proximity = smooth(softZone, safeR * 0.85, Math.min(perpDist, dStar));
           if (proximity > 0.02) {
             this.starAvoiding = proximity > 0.14;
@@ -3965,10 +4592,10 @@ class AetherionGame {
               : rawPerp;
 
             let avoidDir = unit(add(refDir, mul(this.starAvoidDir, proximity * 1.45)));
-            if (dStar < safeR + 1800) {
+            if (dStar < safeR + 18000) {
               const outFromStar = dStar > 1 ? unit(sub(sh.pos, star.pos)) : this.starAvoidDir;
               const dOut = dot(avoidDir, outFromStar);
-              const minOut = 0.24 * smooth(safeR + 1800, safeR * 0.88, dStar);
+              const minOut = 0.24 * smooth(safeR + 18000, safeR * 0.88, dStar);
               if (dOut < minOut) avoidDir = unit(add(avoidDir, mul(outFromStar, minOut - dOut)));
             }
             desiredCourseDir = unit(avoidDir);
@@ -3980,20 +4607,22 @@ class AetherionGame {
         this.starAvoidDir = null;
       }
 
-      // Guided Locked Cruise: align FIRST, accelerate along exact course, smoothly decelerate on approach!
-      // Eliminates infinite circling around stations forever!
+      // Guided Locked Cruise: align FIRST, accelerate along exact course, smoothly decelerate with kinematic cap!
       let cruiseAlignGate = 1.0;
       let cruiseApproachCap = 1e9;
       if (lockedCruise) {
         const targetPos = this.cruiseTarget.obj.pos;
         const toT = sub(targetPos, sh.pos);
         const distT = len(toT);
-        const stopDist = this.cruiseTarget.kind === 'station'
-          ? ((this.cruiseTarget.obj.dockRadius || 650) + 260)
-          : (this.cruiseTarget.obj.atmoRadius - 120);
+        const isVenatorTgt = this.cruiseTarget.kind === 'venator' || (this.sys.venator && this.cruiseTarget.id === this.sys.venator.id);
+        const stopDist = (this.cruiseTarget.kind === 'station' || isVenatorTgt)
+          ? ((this.cruiseTarget.obj.dockRadius || (isVenatorTgt ? (this.sys.venator?.dockRadius || 8500) : 6500)) + 260)
+          : this.cruiseTarget.kind === 'abandonedStation'
+            ? 6800
+            : (this.cruiseTarget.obj.atmoRadius - 120);
 
         if (distT <= stopDist) {
-          const isSt = this.cruiseTarget.kind === 'station';
+          const arrivedKind = isVenatorTgt ? 'venator' : this.cruiseTarget.kind;
           const arrivedName = this.cruiseTarget.name;
           sh.cruiseOn = false;
           sh.cruise = 0;
@@ -4004,7 +4633,13 @@ class AetherionGame {
           const curSpd = len(sh.vel);
           if (curSpd > 140) sh.vel = mul(unit(sh.vel), 140);
           this.ui.showToast(
-            isSt ? `ПОДЛЁТ К ${arrivedName} · [F] СТЫКОВКА В ДОК` : `ОРБИТА ${arrivedName} · [F] ВХОД В АТМОСФЕРУ`,
+            arrivedKind === 'station'
+              ? `ПОДЛЁТ К ${arrivedName} · [F] СТЫКОВКА В ДОК`
+              : arrivedKind === 'venator'
+                ? `ПОДЛЁТ К ${arrivedName}`
+                : arrivedKind === 'abandonedStation'
+                  ? `ПОДЛЁТ К ${arrivedName} · ИССЛЕДУЙТЕ ОБЛОМКИ`
+                  : `ОРБИТА ${arrivedName} · [F] ВХОД В АТМОСФЕРУ`,
             3.2,
           );
         } else {
@@ -4017,7 +4652,8 @@ class AetherionGame {
           sh.q = qSlerp(sh.q, goalQ, 1 - Math.exp(-turnRate * dt));
           cruiseAlignGate = smooth(0.84, 0.992, alignNow);
           const remDist = Math.max(0, distT - stopDist);
-          cruiseApproachCap = Math.max(150, remDist * 1.45);
+          const decel = 320000;
+          cruiseApproachCap = Math.min(135000, Math.max(150, Math.sqrt(2 * decel * remDist)));
         }
       } else if (desiredCourseDir) {
         const curB = qToBasis(sh.q);
@@ -4060,12 +4696,14 @@ class AetherionGame {
         if (this.keys.KeyS) sh.throttle = clamp(sh.throttle - dt * 1.18, 0.0, 1.0);
       }
 
-      sh.cruise = damp(sh.cruise, this.mode === 'space' && sh.cruiseOn && this.entryState === 'none' ? 1 : 0, 2.2, dt);
+      sh.cruise = damp(sh.cruise, this.mode === 'space' && sh.cruiseOn && this.entryState === 'none' ? 1 : 0, 3.8, dt);
 
       const speedMult = stats.speedMult || 1.0;
       const baseMax = 250 * speedMult;
-      // 2x expanded planetary distances -> top cruise speed 13,500 m/s with alignment & approach braking!
-      const rawCruise = sh.cruise * 13500 * cruiseAlignGate;
+      // 10x expanded planetary distances -> top cruise speed 135,000 m/s (strictly gated on sh.cruiseOn!)
+      const rawCruise = (this.mode === 'space' && sh.cruiseOn && this.entryState === 'none')
+        ? sh.cruise * 135000 * cruiseAlignGate
+        : 0;
       const cruiseExtra = Math.min(rawCruise, Math.max(0, cruiseApproachCap - baseMax));
       const boostExtra = sh.boost * 220 * stats.boostMult;
       const forwardSpeed = this.entryState === 'descending'
@@ -4074,13 +4712,143 @@ class AetherionGame {
 
       const strafe = (lockedCruise || sh.cruiseOn) ? 0 : ((this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0)) * 105 * speedMult;
       const desiredVel = add(mul(sh.flightBasis[2], forwardSpeed), mul(sh.flightBasis[0], strafe));
-      const velDamp = lockedCruise ? 6.5 : 3.8;
+      const velDamp = lockedCruise ? 7.5 : 5.2;
       sh.vel = [
         damp(sh.vel[0], desiredVel[0], velDamp, dt),
         damp(sh.vel[1], desiredVel[1], velDamp, dt),
         damp(sh.vel[2], desiredVel[2], velDamp, dt),
       ];
-      sh.pos = add(sh.pos, mul(sh.vel, dt));
+      if (lockedCruise) {
+        const curSpd = len(sh.vel);
+        if (curSpd > cruiseApproachCap && curSpd > 1) {
+          sh.vel = mul(unit(sh.vel), cruiseApproachCap);
+        }
+      }
+      const prevPos = [...sh.pos];
+      let nextPos = add(prevPos, mul(sh.vel, dt));
+      const stepDist = len(sub(nextPos, prevPos));
+
+      if (lockedCruise && this.cruiseTarget && stepDist > 120) {
+        const tObj = this.cruiseTarget.obj;
+        const isVenatorTgt = this.cruiseTarget.kind === 'venator' || (this.sys.venator && this.cruiseTarget.id === this.sys.venator.id);
+        const stopDist = (this.cruiseTarget.kind === 'station' || isVenatorTgt)
+          ? ((tObj.dockRadius || (isVenatorTgt ? (this.sys.venator?.dockRadius || 8500) : 6500)) + 260)
+          : this.cruiseTarget.kind === 'abandonedStation'
+            ? 6800
+            : (tObj.atmoRadius - 120);
+        const seg = this._closestPointOnSegment(prevPos, nextPos, tObj.pos);
+        if (seg.dist <= stopDist) {
+          const arrivedKind = isVenatorTgt ? 'venator' : this.cruiseTarget.kind;
+          const arrivedName = this.cruiseTarget.name;
+          const dirToT = len(sub(tObj.pos, prevPos)) > 1 ? unit(sub(tObj.pos, prevPos)) : sh.flightBasis[2];
+          nextPos = sub(tObj.pos, mul(dirToT, stopDist));
+          sh.cruiseOn = false;
+          sh.cruise = 0;
+          this.cruiseTarget = null;
+          this.starAvoiding = false;
+          if (len(sh.vel) > 140) sh.vel = mul(unit(sh.vel), 140);
+          this.ui.showToast(
+            arrivedKind === 'station'
+              ? `ПОДЛЁТ К ${arrivedName} · [F] СТЫКОВКА В ДОК`
+              : arrivedKind === 'venator'
+                ? `ПОДЛЁТ К ${arrivedName}`
+                : arrivedKind === 'abandonedStation'
+                  ? `ПОДЛЁТ К ${arrivedName} · ИССЛЕДУЙТЕ ОБЛОМКИ`
+                  : `ОРБИТА ${arrivedName} · [F] ВХОД В АТМОСФЕРУ`,
+            3.2,
+          );
+        }
+      }
+
+      // Swept-segment anti-tunneling for 135,000 m/s manual cruise against planets, 15x stations, 10x Venator & abandoned wreck
+      if (this.mode === 'space' && this.entryState === 'none' && stepDist > 160) {
+        const stepDir = mul(sub(nextPos, prevPos), 1 / stepDist);
+        if (sh.cruiseOn) {
+          for (const pl of this.sys.planets) {
+            if (len(sub(prevPos, pl.pos)) < pl.atmoRadius) continue;
+            const seg = this._closestPointOnSegment(prevPos, nextPos, pl.pos);
+            const nextDist = len(sub(nextPos, pl.pos));
+            if (nextDist < pl.atmoRadius || seg.dist < pl.atmoRadius) {
+              const targetShell = Math.max(pl.entryRadius + 220, pl.atmoRadius * 0.90);
+              let outDir;
+              if (seg.dist < pl.radius + 450) {
+                const entryBack = Math.sqrt(Math.max(0, pl.atmoRadius * pl.atmoRadius - seg.dist * seg.dist));
+                const entryPt = sub(seg.pt, mul(stepDir, Math.max(0, entryBack * 0.85)));
+                outDir = len(sub(entryPt, pl.pos)) > 1 ? unit(sub(entryPt, pl.pos)) : unit(sub(prevPos, pl.pos));
+              } else {
+                outDir = seg.dist > 1 ? unit(sub(seg.pt, pl.pos)) : unit(sub(prevPos, pl.pos));
+              }
+              nextPos = add(pl.pos, mul(outDir, targetShell));
+              const isManual = !this.cruiseTarget;
+              sh.cruiseOn = false;
+              sh.cruise = 0;
+              this.cruiseTarget = null;
+              if (isManual) this.ui.showToast(`ТОРМОЖЕНИЕ В АТМОСФЕРЕ ${pl.name} · НАЖМИТЕ [F] ДЛЯ ВХОДА`, 3.0);
+              if (len(sh.vel) > 320) sh.vel = mul(unit(sh.vel), 320);
+              break;
+            }
+          }
+        }
+        const allSt = [
+          ...(this.sys.station ? [this.sys.station] : []),
+          ...(this.sys.extraStations || []),
+        ];
+        for (const stObj of allSt) {
+          const { radLim, hLim } = this._getStationCollisionBounds(stObj);
+          const seg = this._closestPointOnSegment(prevPos, nextPos, stObj.pos);
+          if (seg.dist < Math.hypot(radLim, hLim)) {
+            for (let k = 0; k <= 16; k++) {
+              const tk = clamp(seg.t - 0.35 + (k / 16) * 0.70, 0, 1);
+              const pTest = lerp3(prevPos, nextPos, tk);
+              const dx = pTest[0] - stObj.pos[0], dy = pTest[1] - stObj.pos[1], dz = pTest[2] - stObj.pos[2];
+              if (Math.hypot(dx, dz) < radLim && Math.abs(dy) < hLim) {
+                nextPos = pTest;
+                sh.cruiseOn = false;
+                sh.cruise = 0;
+                this.cruiseTarget = null;
+                if (len(sh.vel) > 380) sh.vel = mul(unit(sh.vel), 380);
+                break;
+              }
+            }
+          }
+        }
+        if (this.sys.venator) {
+          const seg = this._closestPointOnSegment(prevPos, nextPos, this.sys.venator.pos);
+          if (seg.dist < 6600) {
+            for (let k = 0; k <= 16; k++) {
+              const tk = clamp(seg.t - 0.35 + (k / 16) * 0.70, 0, 1);
+              const pTest = lerp3(prevPos, nextPos, tk);
+              if (this._testVenatorHull(pTest, 10)) {
+                nextPos = pTest;
+                sh.cruiseOn = false;
+                sh.cruise = 0;
+                this.cruiseTarget = null;
+                if (len(sh.vel) > 380) sh.vel = mul(unit(sh.vel), 380);
+                break;
+              }
+            }
+          }
+        }
+        if (this.sys.abandonedStation?.parts) {
+          const ab = this.sys.abandonedStation;
+          for (const part of ab.parts) {
+            const pPos = add(ab.pos, part.offset);
+            const pRad = (part.radius || 2200) + 10;
+            const seg = this._closestPointOnSegment(prevPos, nextPos, pPos);
+            if (seg.dist < pRad) {
+              const back = Math.max(0, Math.sqrt(Math.max(0, pRad * pRad - seg.dist * seg.dist)) - 25);
+              const tHit = clamp(seg.t - back / stepDist, 0, 1);
+              nextPos = lerp3(prevPos, nextPos, tHit);
+              sh.cruiseOn = false;
+              sh.cruise = 0;
+              this.cruiseTarget = null;
+              if (len(sh.vel) > 380) sh.vel = mul(unit(sh.vel), 380);
+              break;
+            }
+          }
+        }
+      }
+      sh.pos = nextPos;
     }
 
     // Ion Engine Contrails (1 central trail for Valkyrie, twin trails for Aetherion Mk.II!)
@@ -4132,6 +4900,10 @@ class AetherionGame {
     // Tactical EVERSPACE 2 Pirate AI (Energy Shields + Regen, Predictive Lead, Flanking, Evasive Rolls & Gunship Missiles!)
     for (const dr of this.drones) {
       if (!dr.alive) continue;
+      if (dr.isConvoy && dr.convoyId) {
+        const conv = this.worldConvoys.find((c) => c.id === dr.convoyId);
+        if (conv && !conv.engaged) continue;
+      }
       // Shield regeneration after 4.2s without taking hits
       if (dr.shieldDelay > 0) dr.shieldDelay -= dt;
       else if (dr.maxShield > 0 && dr.shield < dr.maxShield) {
@@ -4285,6 +5057,14 @@ class AetherionGame {
           }
         }
       }
+      if (!hit && this.mode === 'space') {
+        for (const tr of this.worldTransports) {
+          if (!tr.alive) continue;
+          if (len(sub(ms.pos, tr.pos)) < 64) {
+            ms.alive = false; this._spawnDuskExplosion(ms.pos, true); this._damageTransport(tr, ms.damage, true); hit = true; break;
+          }
+        }
+      }
       if (!hit && this.mode === 'surface' && this.planetData && this.activePlanet?.hasSolidGround !== false) {
         const rawG = sampleHeightmap(this.planetData.cpuH16, ms.pos[0], ms.pos[2]);
         const gh = Math.max(0, rawG);
@@ -4303,7 +5083,19 @@ class AetherionGame {
           if (len(sub(ms.pos, a.pos)) < a.radius + 7) {
             ms.alive = false; a.hp -= ms.damage; this._spawnDuskExplosion(ms.pos, true);
             if (a.hp <= 0) a.alive = false;
+            hit = true;
             break;
+          }
+        }
+        if (!hit && this.sys.abandonedStation?.parts) {
+          const ab = this.sys.abandonedStation;
+          for (const part of ab.parts) {
+            if (len(sub(ms.pos, add(ab.pos, part.offset))) < (part.radius || 2200) + 6) {
+              ms.alive = false;
+              this._spawnDuskExplosion(ms.pos, true);
+              hit = true;
+              break;
+            }
           }
         }
       }
@@ -4340,6 +5132,18 @@ class AetherionGame {
               pr.alive = false;
               this._spawnBlasterImpact(pr.pos, 'metal');
               this._damageEnemy(dr, pr.damage, pr.fromPlayer);
+              hit = true;
+              break;
+            }
+          }
+        }
+        if (!hit && this.mode === 'space') {
+          for (const tr of this.worldTransports) {
+            if (!tr.alive) continue;
+            if (len(sub(pr.pos, tr.pos)) < 58) {
+              pr.alive = false;
+              this._spawnBlasterImpact(pr.pos, 'metal');
+              this._damageTransport(tr, pr.damage, pr.fromPlayer);
               hit = true;
               break;
             }
@@ -4393,23 +5197,33 @@ class AetherionGame {
           const dx = pr.pos[0] - stObj.pos[0];
           const dy = pr.pos[1] - stObj.pos[1];
           const dz = pr.pos[2] - stObj.pos[2];
-          const rLim = stObj.useGangutHub ? 158 : 176;
-          const hLim = stObj.useGangutHub ? 182 : 226;
-          if (Math.hypot(dx, dz) < rLim && Math.abs(dy) < hLim) {
+          const { radLim, hLim } = this._getStationCollisionBounds(stObj);
+          if (Math.hypot(dx, dz) < radLim && Math.abs(dy) < hLim) {
             pr.alive = false;
             this._spawnBlasterImpact(pr.pos, 'metal');
             hit = true;
             break;
           }
         }
-        if (!hit && this.sys.venator && len(sub(pr.pos, this.sys.venator.pos)) < 360) {
+        if (!hit && this.sys.venator && this._testVenatorHull(pr.pos, 4)) {
           pr.alive = false;
           this._spawnBlasterImpact(pr.pos, 'metal');
           hit = true;
         }
+        if (!hit && this.sys.abandonedStation?.parts) {
+          const ab = this.sys.abandonedStation;
+          for (const part of ab.parts) {
+            if (len(sub(pr.pos, add(ab.pos, part.offset))) < (part.radius || 2200) + 4) {
+              pr.alive = false;
+              this._spawnBlasterImpact(pr.pos, 'metal');
+              hit = true;
+              break;
+            }
+          }
+        }
         if (!hit) {
           for (const npc of this.npcs) {
-            if (!npc.alive || npc.kind !== 'freighter') continue;
+            if (!npc.alive || npc.kind !== 'freighter' || npc.isRareTransport) continue;
             if (len(sub(pr.pos, npc.pos)) < 52) {
               pr.alive = false;
               this._spawnBlasterImpact(pr.pos, 'metal');
@@ -4522,32 +5336,32 @@ class AetherionGame {
     const menuCamPos = () => {
       const ang = this.time * 0.038;
       return [
-        menuAnchor[0] + 640 + Math.sin(ang) * 95,
-        menuAnchor[1] + 190 + Math.cos(ang * 0.7) * 22,
-        menuAnchor[2] + 540,
+        menuAnchor[0] + 9400 + Math.sin(ang) * 950,
+        menuAnchor[1] + 2850 + Math.cos(ang * 0.7) * 260,
+        menuAnchor[2] + 7900,
       ];
     };
-    const menuLookTarget = () => add(menuAnchor, [-3400, -80, -820]);
+    const menuLookTarget = () => add(menuAnchor, [-28000, -800, -6800]);
 
     if (this.screen === 'intro') {
-      // New Cinematic Intro: orbital sweep around Gangut Space Hub emerging from shadow into blazing starlight!
+      // New Cinematic Intro: orbital sweep around 15x Gangut Space Hub emerging from shadow into blazing starlight!
       // Zero planet clipping — glides seamlessly with zero cut directly into the exact Start Menu frame!
       const riseT = ease(clamp(this.introTimer / 3.8, 0, 1));
       const st = menuAnchor;
       const mPos = menuCamPos();
       const mLook = menuLookTarget();
 
-      // Start nestled on Gangut's dark shadow flank (station silhouette eclipses the star),
+      // Start nestled outside Gangut's dark shadow flank (station silhouette eclipses the star),
       // then arc gracefully upward & outward into bright golden starlight & lens flare!
-      const p0 = add(st, [405, -108, 128]);
-      const pMid = add(st, [595, 58, 395]);
+      const p0 = add(st, [6000, -1600, 1900]);
+      const pMid = add(st, [8800, 850, 5800]);
       const omt = 1 - riseT;
       const introPos = [
         omt * omt * p0[0] + 2 * omt * riseT * pMid[0] + riseT * riseT * mPos[0],
         omt * omt * p0[1] + 2 * omt * riseT * pMid[1] + riseT * riseT * mPos[1],
         omt * omt * p0[2] + 2 * omt * riseT * pMid[2] + riseT * riseT * mPos[2],
       ];
-      const look0 = add(st, [-360, 48, -90]);
+      const look0 = add(st, [-5400, 720, -1350]);
       const introLook = lerp3(look0, mLook, ease(clamp((riseT - 0.08) / 0.92, 0, 1)));
 
       const g = this.introExiting ? ease(clamp(this.introExitT, 0, 1)) : 0;
@@ -4704,7 +5518,7 @@ class AetherionGame {
       surfaceBlasts: this.mode === 'surface' ? this.surfaceBlasts : [],
       drones: this.drones, npcs: this.npcs, ambientTraffic: this.ambientTraffic, boss: this.boss,
       aeroBuoys: this.aeroBuoys, airPort: this.airPort, blackBoxes: this.blackBoxes,
-      asteroids: this.asteroids, spaceClouds: this.spaceClouds, debris: this.debris,
+      asteroids: this.asteroids, spaceClouds: this.spaceClouds, debris: this.debris, abandonedDebris: this.abandonedDebris,
       projectiles: this.projectiles, missiles: this.missiles, particles: this.particles,
       ionTrails: this.ionTrails, speedLines: this.speedLines,
     });
@@ -4720,6 +5534,19 @@ class AetherionGame {
       this.introTimer += dt;
       this._stepNpcs(dt);
       this._stepAmbientTraffic(dt);
+      const err = this.renderer.assetLoadError;
+      const errEl = document.getElementById('introError');
+      const retryBtn = document.getElementById('introRetryBtn');
+      if (err) {
+        if (errEl) {
+          errEl.hidden = false;
+          errEl.textContent = typeof err === 'string' ? err : (err.message || 'Ошибка загрузки ассетов');
+        }
+        if (retryBtn) retryBtn.hidden = false;
+      } else {
+        if (errEl && !errEl.hidden) errEl.hidden = true;
+        if (retryBtn && !retryBtn.hidden) retryBtn.hidden = true;
+      }
       if (this.renderer.allAssetsReady && this.introTimer >= this.introMinDuration && !this.introExiting) {
         this.introExiting = true;
         this.introExitT = 0;
