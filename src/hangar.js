@@ -86,12 +86,12 @@ export class StationHangarController {
     this.hangarPos = [0, HANGAR_Y_OFFSET, 0];
 
     // Interactive 360° turntable camera inside bay
-    this.azim = 0.08;
-    this.targetAzim = 0.08;
-    this.elev = 0.24;
-    this.targetElev = 0.24;
-    this.dist = 20.5;
-    this.targetDist = 20.5;
+    this.azim = 0.22;
+    this.targetAzim = 0.22;
+    this.elev = 0.22;
+    this.targetElev = 0.22;
+    this.dist = 12.2;
+    this.targetDist = 12.2;
     this.dragging = false;
     this.lastPtr = [0, 0];
 
@@ -101,6 +101,11 @@ export class StationHangarController {
     this.bayMotes = [];
     this.barTipText = '';
     this.barContractNote = '';
+    this.onLaunchComplete = null;
+    this.lastShipLocalPos = [0, 1.05, 0];
+    this.lastCamLocalPos = [0, 5.2, 10.8];
+    this._fadeInOnDocking = false;
+    this._opening = false;
     this._bound = false;
   }
 
@@ -125,7 +130,7 @@ export class StationHangarController {
       const dy = e.clientY - this.lastPtr[1];
       this.lastPtr = [e.clientX, e.clientY];
       this.targetAzim += dx * 0.0068;
-      this.targetElev = clamp(this.targetElev + dy * 0.0046, 0.06, 0.68);
+      this.targetElev = clamp(this.targetElev + dy * 0.0046, 0.06, 0.62);
     });
 
     window.addEventListener('pointerup', () => {
@@ -137,7 +142,7 @@ export class StationHangarController {
       if (e.target.closest?.('.hangar-panel')) return;
       e.preventDefault();
       const delta = clamp(e.deltaY * 0.014, -3.5, 3.5);
-      this.targetDist = clamp(this.targetDist + delta, 13.5, 28.5);
+      this.targetDist = clamp(this.targetDist + delta, 9.5, 22.0);
     }, { passive: false });
 
     for (const btn of ov.querySelectorAll('[data-hangar-tab]')) {
@@ -229,84 +234,106 @@ export class StationHangarController {
     return out;
   }
 
-  async open(skipApproach = false, stationObj = null) {
+  async open(skipApproach = false, stationObj = null, options = {}) {
     if (typeof skipApproach === 'object' && skipApproach !== null) {
+      options = stationObj && typeof stationObj === 'object' ? stationObj : {};
       stationObj = skipApproach;
       skipApproach = false;
     }
     const app = this.app;
-    if (this.active) return true;
+    if (this.active || this._opening) return true;
     const stObj = stationObj || app.sys.station;
     if (!stObj || app.mode !== 'space' || app.warping || app.entryState !== 'none' || !app.shipAlive) return false;
-    this.dockedStation = stObj;
-    this.bindDom();
 
-    // Ensure the 3D hangar GLB is decoded before showing the docking view
-    if (!app.renderer.glb.hangar) {
-      app.ui.showToast('СИНХРОНИЗАЦИЯ С ДОКОМ СТАНЦИИ...', 1.8);
-      await app.renderer.ensureHangarLoaded();
+    this._opening = true;
+    try {
+      this.dockedStation = stObj;
+      this.bindDom();
+
+      // Ensure the 3D hangar GLB is decoded before showing the docking view
+      if (!app.renderer.glb.hangar) {
+        app.ui.showToast('СИНХРОНИЗАЦИЯ С ДОКОМ СТАНЦИИ...', 1.8);
+        await app.renderer.ensureHangarLoaded();
+        if (!app.shipAlive || app.mode !== 'space' || app.warping || app.entryState !== 'none' || app.screen === 'dead' || app.screen === 'start') {
+          this.fadeAlpha = 0;
+          this._syncFadeEl();
+          app.transitions?.syncDomCleanup?.(app.ui, app.screen || 'flight', app.tacticalReturnTo, () => app._releaseInputs?.());
+          return false;
+        }
+      }
+
+      if (!options?.fromTransition && app.transitions?.active) {
+        app.transitions.cancel({ silent: true, skipDomReset: true });
+      }
+
+      app._releaseInputs();
+      app.exitPointerLock?.();
+      app.ship.cruiseOn = false;
+      app.ship.cruise = 0;
+      app.cruiseTarget = null;
+      app.starAvoiding = false;
+      app.pendingCruiseEvent = null;
+
+      // Anchor hangar right at station coordinates, oriented so portal (-Z) gazes across the live star & planet vista!
+      const stPos = stObj.pos;
+      const vistaTarget = app.sys.planets[0]?.pos || [0, 0, 0];
+      // Blend direction toward planet 0 & star so real live planets + star glow visibly outside the bay!
+      const toPlanet = unit(sub(vistaTarget, stPos));
+      const toStar = app.sys.star ? unit(sub(app.sys.star.pos, stPos)) : toPlanet;
+      const portalDir = unit([
+        toPlanet[0] * 0.58 + toStar[0] * 0.42,
+        0.03,
+        toPlanet[2] * 0.58 + toStar[2] * 0.42,
+      ]);
+      // Because open portal is at LOCAL -Z, hangarBasis[2] (+Z) points OPPOSITE to portalDir!
+      const backDir = mul(portalDir, -1);
+      this.hangarBasis = lookBasis(backDir, Y_AXIS);
+      this.anchorPos = add(stPos, mul(portalDir, 220));
+      this.hangarPos = this._localToWorld([0, HANGAR_Y_OFFSET, 0]);
+
+      this._initTraffic();
+
+      this.active = true;
+      this.timer = 0;
+      this.dragging = false;
+      this.tab = 'ship';
+      this.azim = 0.22;
+      this.targetAzim = 0.22;
+      this.elev = 0.22;
+      this.targetElev = 0.22;
+      this.dist = 12.2;
+      this.targetDist = 12.2;
+
+      // Auto-recharge shields on docking!
+      const stats = app.getActiveShipStats();
+      app.ship.shield = stats.maxShield;
+      app.reentryHeat = 0;
+      app.solarHeat = 0;
+
+      const padY = app.getSelectedShipId() === 'valkyrie' ? 1.18 : 1.05;
+      if (skipApproach) {
+        this.phase = 'hangar';
+        this._fadeInOnDocking = false;
+        this.fadeAlpha = 0;
+        this.lastShipLocalPos = [0, padY, 0];
+      } else {
+        this.phase = 'docking';
+        this._fadeInOnDocking = Boolean(options?.fromTransition);
+        this.fadeAlpha = this._fadeInOnDocking ? 1.0 : 0;
+        this.lastShipLocalPos = [0, padY + 4.5, -110.0];
+      }
+
+      app.screen = 'hangar';
+      app.audio.setPaused(true);
+      app.audio.playPickup();
+      app.ui.syncOverlays(app.screen, app.tacticalReturnTo);
+      this._syncFadeEl();
+      this._syncPanelVisibility();
+      this.renderUi();
+      return true;
+    } finally {
+      this._opening = false;
     }
-
-    app._releaseInputs();
-    app.exitPointerLock?.();
-    app.ship.cruiseOn = false;
-    app.ship.cruise = 0;
-    app.cruiseTarget = null;
-    app.starAvoiding = false;
-    app.pendingCruiseEvent = null;
-
-    // Anchor hangar right at station coordinates, oriented so portal (-Z) gazes across the live star & planet vista!
-    const stPos = stObj.pos;
-    const vistaTarget = app.sys.planets[0]?.pos || [0, 0, 0];
-    // Blend direction toward planet 0 & star so real live planets + star glow visibly outside the bay!
-    const toPlanet = unit(sub(vistaTarget, stPos));
-    const toStar = app.sys.star ? unit(sub(app.sys.star.pos, stPos)) : toPlanet;
-    const portalDir = unit([
-      toPlanet[0] * 0.58 + toStar[0] * 0.42,
-      0.03,
-      toPlanet[2] * 0.58 + toStar[2] * 0.42,
-    ]);
-    // Because open portal is at LOCAL -Z, hangarBasis[2] (+Z) points OPPOSITE to portalDir!
-    const backDir = mul(portalDir, -1);
-    this.hangarBasis = lookBasis(backDir, Y_AXIS);
-    this.anchorPos = add(stPos, mul(portalDir, 220));
-    this.hangarPos = this._localToWorld([0, HANGAR_Y_OFFSET, 0]);
-
-    this._initTraffic();
-
-    this.active = true;
-    this.timer = 0;
-    this.dragging = false;
-    this.tab = 'ship';
-    this.azim = 0.14;
-    this.targetAzim = 0.14;
-    this.elev = 0.25;
-    this.targetElev = 0.25;
-    this.dist = 20.5;
-    this.targetDist = 20.5;
-
-    // Auto-recharge shields on docking!
-    const stats = app.getActiveShipStats();
-    app.ship.shield = stats.maxShield;
-    app.reentryHeat = 0;
-    app.solarHeat = 0;
-
-    if (skipApproach) {
-      this.phase = 'hangar';
-      this.fadeAlpha = 0;
-    } else {
-      this.phase = 'docking';
-      this.fadeAlpha = 0;
-    }
-
-    app.screen = 'hangar';
-    app.audio.setPaused(true);
-    app.audio.playPickup();
-    app.ui.syncOverlays(app.screen, app.tacticalReturnTo);
-    this._syncFadeEl();
-    this._syncPanelVisibility();
-    this.renderUi();
-    return true;
   }
 
   launch() {
@@ -319,6 +346,53 @@ export class StationHangarController {
     this.app.audio.playMissileIgnition?.();
   }
 
+  _finishLaunch() {
+    if (!this.active) return;
+    const app = this.app;
+    this.active = false;
+    this.phase = 'closed';
+    this.dragging = false;
+    this._fadeInOnDocking = false;
+
+    const exitDir = mul(this.hangarBasis[2], -1);
+    const st = this.dockedStation || app.sys.station;
+    const safeDist = Math.max((st?.dockRadius || 6500) + 1200, 8200);
+    if (st) {
+      app.ship.pos = add(st.pos, mul(exitDir, safeDist));
+    }
+    app._orientShipToward(exitDir, Y_AXIS);
+    app.ship.vel = mul(exitDir, 160);
+    app.ship.throttle = 0.55;
+    app.ship.cruiseOn = false;
+    app.ship.cruise = 0;
+    app.camLocalOff = [0, 3.65, -14.8];
+
+    app.screen = 'flight';
+    app.lastFrame = 0;
+    app.audio.setPaused(false);
+
+    if (typeof this.onLaunchComplete === 'function') {
+      this.onLaunchComplete({ stationObj: st, exitDir });
+      return;
+    }
+
+    if (app.transitions && typeof app.transitions.start === 'function') {
+      this.fadeAlpha = 0;
+      app.ui.syncOverlays(app.screen, app.tacticalReturnTo);
+      app.transitions.start('dock_exit', {
+        stationObj: st,
+        exitDir,
+        initialFade: 1.0,
+      });
+      return;
+    }
+
+    this.fadeAlpha = 0;
+    this._syncFadeEl();
+    app.ui.syncOverlays(app.screen, app.tacticalReturnTo);
+    app.ui.showToast(`ОТСТЫКОВКА · ${(st && st.name) || 'ДОК'}`, 2.4);
+  }
+
   closeImmediate() {
     if (!this.active) return;
     const app = this.app;
@@ -326,6 +400,7 @@ export class StationHangarController {
     this.phase = 'closed';
     this.fadeAlpha = 0;
     this.dragging = false;
+    this._fadeInOnDocking = false;
     this._syncFadeEl();
 
     // Place ship cleanly outside the station flying forward along the bay exit direction!
@@ -407,45 +482,55 @@ export class StationHangarController {
     this.timer += dt;
     const trafficState = this._stepTraffic(dt);
 
-    // Default bay camera & ship state
-    let camLocalPos = [0, 7.2, 20.5];
-    let camLocalLook = [0, 2.2, -32.0];
-    let shipLocalPos = [0, 1.05, 0];
+    const padY = app.getSelectedShipId() === 'valkyrie' ? 1.18 : 1.05;
+
+    // Default bay camera & ship state (strictly inside verified GLB bay interior)
+    let camLocalPos = [0, 5.2, 10.8];
+    let camLocalLook = [0, 2.0, -32.0];
+    let shipLocalPos = [0, padY, 0];
     let shipLocalBasis = yawPitchRoll(Math.PI, 0, 0); // Nose pointing straight out toward open portal (-Z)!
     let shipThrust = 0.0;
-    let showShip = true;
+    const showShip = true;
 
     if (this.phase === 'docking') {
-      // Mandatory Cinematic Docking Approach (~3.5s):
-      // Camera inside the station bay looking straight out through the blue energy barrier into open space;
-      // the player's ship glides smoothly nose-in through the barrier, dips cleanly down past the frame,
-      // then fades to black and opens right onto the turntable dock!
-      const total = 3.5;
+      // Smooth non-clipping Docking Approach (~3.2s):
+      // Ship enters from outside the -57.84m barrier (z = -110.0) cleanly onto the central turntable (z = 0.0),
+      // descending monotonically from padY + 4.5 down to padY (never < padY, never past z = +2.0)!
+      const total = 3.2;
       const u = clamp(this.timer / total, 0, 1);
 
-      // Subtle cinematic handheld camera drift inside bay matching user's reference framing
-      camLocalPos = [Math.sin(u * 1.4) * 1.1, 7.6 - u * 0.8, 22.0 - u * 1.6];
-      camLocalLook = [0, 1.8 - u * 2.2, -46.0];
+      camLocalPos = [
+        clamp(Math.sin(u * 1.2) * 1.6, -14.5, 14.5),
+        clamp(mix(6.2, 4.8, u), 1.6, 11.8),
+        clamp(mix(10.8, 10.2, u), -26.0, 11.0),
+      ];
+      camLocalLook = [0, mix(2.4, 1.8, u), mix(-38.0, -8.0, ease(u))];
 
-      // Ship glides nose-in from deep space (z=-138) through the blue portal (z=-58) and descends nose-down past frame (z=+15, y=-4.2)
-      const flyU = ease(clamp(u / 0.82, 0, 1));
-      const shipZ = mix(-138.0, 14.5, flyU);
-      const shipY = mix(8.8, -3.6, Math.pow(flyU, 1.25));
-      const shipX = Math.sin(flyU * Math.PI) * -2.2;
-      const pitchDown = mix(-0.08, -0.22, flyU);
-      const bankSway = Math.sin(flyU * Math.PI * 1.3) * 0.14;
+      const flyU = ease(clamp(u / 0.86, 0, 1));
+      const descU = 1.0 - Math.pow(1.0 - flyU, 2.2);
+      const shipZ = clamp(mix(-110.0, 0.0, flyU), -110.0, 2.0);
+      const shipY = clamp(mix(padY + 4.5, padY, descU), padY, 7.5);
+      const shipX = clamp(Math.sin(flyU * Math.PI) * -1.4, -2.5, 2.5);
+      const settlePitch = mix(0.03, 0.0, ease(clamp((u - 0.55) / 0.35, 0, 1)));
+      const bankSway = Math.sin(flyU * Math.PI) * 0.06;
       shipLocalPos = [shipX, shipY, shipZ];
-      // Nose points INWARD along +Z toward the camera/turntable during landing approach!
-      shipLocalBasis = yawPitchRoll(0, pitchDown, bankSway);
-      shipThrust = clamp(1.05 - flyU * 0.92, 0.12, 1.05);
+      // Nose points INWARD along +Z toward the turntable pad during landing approach
+      shipLocalBasis = yawPitchRoll(0, settlePitch, bankSway);
+      shipThrust = clamp(1.05 - flyU * 0.92, 0.08, 1.05);
 
-      // Fade smoothly to black right after ship passes below frame (u: 0.72 -> 1.0)
-      this.fadeAlpha = u > 0.70 ? ease((u - 0.70) / 0.30) : 0;
+      if (this._fadeInOnDocking && u < 0.16) {
+        this.fadeAlpha = 1.0 - ease(u / 0.16);
+      } else if (u > 0.72) {
+        this.fadeAlpha = ease((u - 0.72) / 0.28);
+      } else {
+        this.fadeAlpha = 0;
+      }
       this._syncFadeEl();
 
       if (u >= 1.0) {
         this.phase = 'hangar';
         this.timer = 0;
+        this._fadeInOnDocking = false;
         this.fadeAlpha = 1.0;
         this._syncFadeEl();
         this._syncPanelVisibility();
@@ -454,53 +539,62 @@ export class StationHangarController {
     } else if (this.phase === 'hangar') {
       // Smoothly lift black fade curtain into the lit 3D Hangar!
       if (this.fadeAlpha > 0) {
-        this.fadeAlpha = Math.max(0, 1.0 - ease(clamp(this.timer / 0.72, 0, 1)));
+        this.fadeAlpha = Math.max(0, 1.0 - ease(clamp(this.timer / 0.45, 0, 1)));
         this._syncFadeEl();
       }
 
-      // Smooth 360° orbit camera around the ship resting on the circular turntable pad!
+      // Smooth 360° orbit camera clamped strictly inside verified sci_fi_hangar.glb bay bounds
       this.azim = damp(this.azim, this.targetAzim, 9.5, dt);
       this.elev = damp(this.elev, this.targetElev, 9.5, dt);
       this.dist = damp(this.dist, this.targetDist, 9.5, dt);
 
       const ce = Math.cos(this.elev), se = Math.sin(this.elev);
       const pivot = [0, 2.1, 0];
-      // Azim = 0 puts camera at +Z looking through ship toward open bay (-Z) — exact reference angle!
       camLocalPos = [
-        clamp(pivot[0] + Math.sin(this.azim) * ce * this.dist, -25.0, 25.0),
-        clamp(pivot[1] + se * this.dist, 1.8, 17.5),
-        clamp(pivot[2] + Math.cos(this.azim) * ce * this.dist, -26.0, 25.5),
+        clamp(pivot[0] + Math.sin(this.azim) * ce * this.dist, -14.5, 14.5),
+        clamp(pivot[1] + se * this.dist, 1.6, 11.8),
+        clamp(pivot[2] + Math.cos(this.azim) * ce * this.dist, -26.0, 11.0),
       ];
       camLocalLook = [0, 2.0, -4.5];
 
-      // Ship sits poised on circular turntable pad, nose pointing toward the glowing bay portal (-Z) with subtle idle hover micro-hum
-      const padY = app.getSelectedShipId() === 'valkyrie' ? 1.18 : 1.05;
       shipLocalPos = [0, padY, 0];
       shipLocalBasis = yawPitchRoll(Math.PI + 0.12, 0.02, 0);
       shipThrust = 0.0;
     } else if (this.phase === 'launching') {
-      // Cinematic Launch-Out (~2.35s): engines ignite, ship lifts off pad & rockets out through the blue forcefield!
-      const total = 2.35;
+      // Cinematic Launch-Out (~1.95s): engines ignite, ship lifts off pad & accelerates forward toward portal,
+      // cross-fades on u in [0.68, 1.0], and hands off smoothly to TransitionDirector ('dock_exit')!
+      const total = 1.95;
       const u = clamp(this.timer / total, 0, 1);
 
-      camLocalPos = [mix(Math.sin(this.azim) * 14, 4.2, ease(clamp(u * 2.2, 0, 1))), 6.8, 22.5];
-      camLocalLook = [0, 2.6, -42.0];
+      camLocalPos = [
+        clamp(mix(Math.sin(this.azim) * 9.5, 4.2, ease(clamp(u * 1.8, 0, 1))), -14.5, 14.5),
+        clamp(5.8, 1.6, 11.8),
+        clamp(10.8, -26.0, 11.0),
+      ];
+      camLocalLook = [0, 2.2, mix(-12.0, -38.0, clamp(u * 1.2, 0, 1))];
 
-      const liftU = ease(clamp(u / 0.34, 0, 1));
-      const dashU = u > 0.28 ? Math.pow(clamp((u - 0.28) / 0.72, 0, 1), 2.1) : 0;
-      const padY = app.getSelectedShipId() === 'valkyrie' ? 1.18 : 1.05;
-      shipLocalPos = [0, mix(padY, 4.4, liftU), mix(0, -165.0, dashU)];
-      shipLocalBasis = yawPitchRoll(Math.PI, mix(0.02, 0.06, liftU), Math.sin(dashU * Math.PI) * 0.10);
-      shipThrust = clamp(0.28 + liftU * 0.7 + dashU * 0.85, 0.2, 1.5);
+      const liftU = ease(clamp(u / 0.42, 0, 1));
+      const dashU = u > 0.24 ? Math.pow(clamp((u - 0.24) / 0.76, 0, 1), 1.9) : 0;
+      shipLocalPos = [
+        0,
+        clamp(mix(padY, padY + 2.2, liftU), padY, 7.5),
+        mix(0, -22.0, dashU),
+      ];
+      shipLocalBasis = yawPitchRoll(Math.PI, mix(0.02, 0.05, liftU), 0);
+      shipThrust = clamp(0.25 + liftU * 0.75 + dashU * 0.85, 0.2, 1.65);
 
-      this.fadeAlpha = u > 0.78 ? ease((u - 0.78) / 0.22) : 0;
+      this.fadeAlpha = u >= 0.68 ? ease(clamp((u - 0.68) / 0.32, 0, 1)) : 0;
       this._syncFadeEl();
 
       if (u >= 1.0) {
-        this.closeImmediate();
+        this._finishLaunch();
         return;
       }
     }
+
+    shipLocalPos[1] = Math.max(padY, shipLocalPos[1]);
+    this.lastShipLocalPos = [...shipLocalPos];
+    this.lastCamLocalPos = [...camLocalPos];
 
     // Apply world-space camera & render live 3D hangar + live system space + traffic + blue barrier!
     const worldCamPos = this._localToWorld(camLocalPos);

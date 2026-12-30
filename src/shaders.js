@@ -151,6 +151,12 @@ export const SPACE_FS = `
 uniform vec3 uNebulaA;
 uniform vec3 uNebulaB;
 uniform vec3 uNebulaC;
+uniform vec3 uAtmosDeep;
+uniform vec3 uAtmosHorizon;
+uniform vec3 uDustTint;
+uniform vec3 uBandWarmTint;
+uniform float uIonIntensity;
+uniform float uLandmarkKind; // 0=nebula_spire, 1=ion_arc, 2=glacial_halo, 3=ember_rift, 4=void_lensing
 
 uniform int uPlanetCount;
 uniform vec4 uPlanetSphere[4];
@@ -205,11 +211,12 @@ void cubeFaceUV(vec3 dir, out float faceId, out vec2 uv) {
 }
 
 vec3 starTempColor(float t) {
-  if (t < 0.24) return vec3(0.58, 0.80, 1.00); // icy blue giant
-  if (t < 0.48) return vec3(0.86, 0.93, 1.00); // crisp blue-white
-  if (t < 0.72) return vec3(1.00, 0.96, 0.84); // warm cream star
-  if (t < 0.88) return vec3(1.00, 0.82, 0.56); // golden amber star
-  return vec3(0.72, 0.96, 0.92);               // soft turquoise star
+  if (t < 0.18) return vec3(0.54, 0.78, 1.00); // icy O/B blue giant
+  if (t < 0.36) return vec3(0.76, 0.90, 1.00); // crisp sapphire-white
+  if (t < 0.56) return vec3(0.98, 0.97, 0.90); // warm cream A/F star
+  if (t < 0.74) return vec3(1.00, 0.88, 0.64); // golden G-type star
+  if (t < 0.88) return vec3(1.00, 0.68, 0.46); // warm K-amber star
+  return vec3(0.64, 0.95, 0.90);               // soft turquoise giant
 }
 
 vec3 cubeStarDust(float faceId, vec2 uv, float scale, float rarity, float densityBoost) {
@@ -264,7 +271,119 @@ vec3 cubeTwinkleCross(float faceId, vec2 uv, float scale, float rarity, float d)
   return vec3(0.0);
 }
 
+vec3 renderLandmarkSky(vec3 r, vec3 effHorizon, vec3 effDustTint, vec3 effBandWarm, float effIon, float lKind, float d) {
+  vec3 outGlow = vec3(0.0);
+  if (lKind < 0.5) {
+    // 0: nebula_spire (Aetheris) — emerald/teal-gold ionized nebula pillars & warm stellar core
+    vec3 lDir = normalize(vec3(0.46, 0.24, 0.85));
+    vec3 lRight = normalize(cross(vec3(0.0, 1.0, 0.0), lDir));
+    vec3 lUp = cross(lDir, lRight);
+    float bz = dot(r, lDir);
+    if (bz > 0.15) {
+      float lx = dot(r, lRight);
+      float ly = dot(r, lUp);
+      float angEnv = smoothstep(0.18, 0.78, bz);
+      float pNoise = fbm3(vec3(lx * 7.5 + 1.4, ly * 3.2 - 0.8, 4.1));
+      float pDetail = fbm3(vec3(lx * 16.0 - pNoise * 1.4, ly * 7.0, 9.3));
+      float spireA = exp(-pow((lx + 0.09 + (pNoise - 0.5) * 0.08) * 14.0, 2.0)) * smoothstep(-0.34, 0.02, ly) * smoothstep(0.42, 0.05, ly);
+      float spireB = exp(-pow((lx - 0.07 + (pDetail - 0.5) * 0.06) * 17.0, 2.0)) * smoothstep(-0.28, 0.04, ly) * smoothstep(0.36, 0.02, ly);
+      float spireC = exp(-pow((lx + 0.01 + (pDetail - 0.5) * 0.05) * 20.0, 2.0)) * smoothstep(-0.22, 0.08, ly) * smoothstep(0.48, 0.10, ly);
+      float pillars = sat((spireA * 0.95 + spireB * 0.80 + spireC * 0.75) * (0.55 + 0.75 * pDetail)) * angEnv;
+      float core = exp(-dot(vec2(lx * 2.4, ly * 2.8), vec2(lx * 2.4, ly * 2.8)) * 9.0) * (0.65 + 0.45 * pNoise) * angEnv;
+      vec3 emeraldTeal = mix(effBandWarm, effDustTint, 0.55);
+      outGlow += emeraldTeal * shelf(pillars * 0.78, 8.0, d) * (0.42 + 0.28 * effIon);
+      outGlow += effHorizon * shelf(core * 0.72, 7.0, d) * 0.36;
+    }
+  } else if (lKind < 1.5) {
+    // 1: ion_arc (Ceto) — deep pelagic cyan/indigo ion arcs & bioluminescent dust clouds
+    vec3 lDir = normalize(vec3(-0.54, 0.22, 0.81));
+    vec3 lRight = normalize(cross(vec3(0.0, 1.0, 0.0), lDir));
+    vec3 lUp = cross(lDir, lRight);
+    float bz = dot(r, lDir);
+    if (bz > 0.10) {
+      float lx = dot(r, lRight);
+      float ly = dot(r, lUp);
+      float angEnv = smoothstep(0.12, 0.76, bz);
+      float rad = length(vec2(lx * 0.85, (ly + 0.12) * 1.15));
+      float turb = fbm3(vec3(lx * 6.0, ly * 6.0, 3.7));
+      float arc1 = exp(-pow((rad - 0.34 + (turb - 0.5) * 0.08) * 18.0, 2.0));
+      float arc2 = exp(-pow((rad - 0.46 - (turb - 0.5) * 0.07) * 22.0, 2.0)) * 0.72;
+      float bioCloud = smoothstep(0.36, 0.84, fbm3(vec3(lx * 4.5 + 2.1, ly * 4.5 - 1.3, 8.4))) * exp(-rad * 2.4) * angEnv;
+      vec3 indigo = vec3(0.10, 0.24, 0.62);
+      outGlow += mix(indigo, effBandWarm, 0.65) * shelf(bioCloud * 0.85, 8.0, d) * 0.44;
+      outGlow += mix(effHorizon, effDustTint, 0.45) * shelf((arc1 + arc2) * angEnv * (0.65 + 0.55 * turb), 7.0, d) * (0.34 + 0.26 * effIon);
+    }
+  } else if (lKind < 2.5) {
+    // 2: glacial_halo (Kryon) — crisp sapphire/violet aurora halo & ice-crystalline curtains
+    vec3 lDir = normalize(vec3(0.34, 0.34, -0.88));
+    vec3 lRight = normalize(cross(vec3(0.0, 1.0, 0.0), lDir));
+    vec3 lUp = cross(lDir, lRight);
+    float bz = dot(r, lDir);
+    if (bz > 0.12) {
+      float lx = dot(r, lRight);
+      float ly = dot(r, lUp);
+      float angEnv = smoothstep(0.14, 0.78, bz);
+      float rad = length(vec2(lx * 0.92, ly * 1.18));
+      float wave = fbm3(vec3(lx * 8.0, ly * 5.0, 12.1 + uTime * 0.02));
+      float curtain = 0.55 + 0.45 * sin(atan(ly, lx) * 10.0 + wave * 4.5);
+      float haloBand = exp(-pow((rad - 0.32 + (wave - 0.5) * 0.07) * 14.0, 2.0)) * curtain;
+      float innerFrost = exp(-rad * 5.2) * smoothstep(0.32, 0.82, wave);
+      vec3 violetAurora = mix(effBandWarm, vec3(0.46, 0.24, 0.86), 0.55);
+      outGlow += violetAurora * shelf(innerFrost * angEnv * 0.9, 8.0, d) * 0.38;
+      outGlow += mix(effHorizon, effDustTint, 0.50) * shelf(haloBand * angEnv * 0.95, 7.0, d) * (0.36 + 0.24 * effIon);
+    }
+  } else if (lKind < 3.5) {
+    // 3: ember_rift (Erebus) — volcanic crimson/amber ember rift & ash-dark absorption lanes
+    vec3 lDir = normalize(vec3(-0.44, 0.16, -0.88));
+    vec3 lRight = normalize(cross(vec3(0.0, 1.0, 0.0), lDir));
+    vec3 lUp = cross(lDir, lRight);
+    float bz = dot(r, lDir);
+    if (bz > 0.10) {
+      float lx = dot(r, lRight);
+      float ly = dot(r, lUp);
+      float angEnv = smoothstep(0.14, 0.74, bz);
+      float tilt = lx * 0.78 + ly * 0.62;
+      float along = -lx * 0.62 + ly * 0.78;
+      float jag = fbm3(vec3(along * 7.5, tilt * 9.0, 6.3)) - 0.5;
+      float rift = exp(-pow((tilt + jag * 0.14) * 16.0, 2.0)) * smoothstep(0.54, 0.08, abs(along));
+      float emberGlow = fbm3(vec3(along * 12.0 + 3.2, tilt * 14.0, 15.7));
+      float ashLane = smoothstep(0.42, 0.76, fbm3(vec3(along * 5.0 - 2.1, tilt * 18.0, 1.9)));
+      vec3 crimson = mix(vec3(0.68, 0.10, 0.06), effHorizon, emberGlow);
+      outGlow += crimson * shelf(rift * (1.0 - ashLane * 0.65) * angEnv * (0.72 + 0.55 * emberGlow), 7.0, d) * (0.42 + 0.24 * effIon);
+    }
+  } else {
+    // 4: void_lensing (Theia) — subtle deep violet/magenta peripheral accretion mist
+    vec3 lDir = uBlackHoleSphere.w > 1.0 ? normalize(uBlackHoleSphere.xyz) : normalize(vec3(0.0, 0.14, -0.99));
+    float polar = acos(clamp(dot(r, lDir), -1.0, 1.0));
+    // Strictly peripheral (polar > 0.36 rad) so central event horizon core <= 0.14 remains pitch black!
+    float periph = smoothstep(0.36, 0.88, polar) * (1.0 - smoothstep(1.35, 2.35, polar));
+    if (periph > 0.005) {
+      float shearN = fbm3(r * 5.2 + vec3(2.7, -4.1, 8.9));
+      float shearBand = smoothstep(0.38, 0.86, shearN) * periph;
+      vec3 violetMist = mix(vec3(0.28, 0.08, 0.36), effHorizon, 0.55);
+      outGlow += violetMist * shelf(shearBand * 0.65, 7.0, d) * 0.24 * effIon;
+    }
+  }
+  return outGlow;
+}
+
 vec3 renderSpaceBackdrop(vec3 r, float d) {
+  // Safe non-zero defaults when uniforms are unconfigured
+  vec3 effDeep = dot(uAtmosDeep, uAtmosDeep) > 1e-6
+    ? uAtmosDeep
+    : (uBlackHoleMode > 0.5 ? vec3(0.055, 0.026, 0.008) : vec3(0.008, 0.014, 0.034));
+  vec3 effHorizon = dot(uAtmosHorizon, uAtmosHorizon) > 1e-6
+    ? uAtmosHorizon
+    : (uBlackHoleMode > 0.5 ? vec3(0.56, 0.22, 0.48) : vec3(0.26, 0.56, 0.72));
+  vec3 effDustTint = dot(uDustTint, uDustTint) > 1e-6
+    ? uDustTint
+    : (uBlackHoleMode > 0.5 ? vec3(0.95, 0.72, 0.38) : vec3(0.55, 0.80, 0.96));
+  vec3 effNebA = dot(uNebulaA, uNebulaA) > 1e-6 ? uNebulaA : vec3(0.04, 0.10, 0.18);
+  vec3 effNebB = dot(uNebulaB, uNebulaB) > 1e-6 ? uNebulaB : vec3(0.18, 0.16, 0.32);
+  vec3 effNebC = dot(uNebulaC, uNebulaC) > 1e-6 ? uNebulaC : vec3(0.30, 0.20, 0.14);
+  vec3 effBandWarm = dot(uBandWarmTint, uBandWarmTint) > 1e-6 ? uBandWarmTint : effNebC;
+  float effIon = uIonIntensity > 0.001 ? clamp(uIonIntensity, 0.0, 2.0) : 0.72;
+
   // Seamless 3D galactic band axis (zero atan seams, zero pole pinching anywhere in 360x360!)
   vec3 gDir = normalize(vec3(r.x, r.y * 0.94 - r.x * 0.26 + r.z * 0.14, r.z));
   vec3 q = gDir * 2.65 + vec3(4.1, -2.7, 7.3);
@@ -276,30 +395,49 @@ vec3 renderSpaceBackdrop(vec3 r, float d) {
   float gas = fbm3(q + warp * 1.15);
   float fine = fbm3(q * 2.4 - warp * 0.75 + vec3(11.4, 3.2, 8.8));
 
-  // Soft tilted galactic nebula ribbon + gentle deep-indigo cosmic dust clouds
+  // Multi-octave dark absorption Milky Way dust lanes cutting through luminous bands
+  float riftN1 = fbm3(q * 3.1 + warp * 1.45 + vec3(5.2, 1.9, 13.7));
+  float riftN2 = fbm3(q * 6.4 - warp * 0.85 + vec3(19.3, 7.1, 2.4));
   float bandDist = abs(gDir.y + (gas - 0.5) * 0.52);
-  float belt = exp(-bandDist * 3.8);
-  float cloud = sat(belt * (gas * 1.18 + fine * 0.24) + gas * 0.16);
+  float belt = exp(-bandDist * 3.6);
+  float coreBelt = exp(-abs(gDir.y + (riftN1 - 0.5) * 0.26) * 11.0);
+  float darkRift = coreBelt * smoothstep(0.38, 0.76, riftN1 * 0.62 + riftN2 * 0.38);
+
+  // Soft tilted galactic nebula ribbon + gentle deep-space cosmic dust clouds
+  float cloud = sat((belt * (gas * 1.18 + fine * 0.28) + gas * 0.16) * (1.0 - darkRift * 0.66));
   float a = shelf(cloud, 10.0, d);
 
-  // Cozy deep-indigo midnight vacuum base (or rich amber-gold cosmic abyss in Black Hole sector!)
-  vec3 vacBase = uBlackHoleMode > 0.5 ? vec3(0.055, 0.026, 0.008) : vec3(0.008, 0.014, 0.034);
-  vec3 bg = mix(vacBase, uNebulaA * (uBlackHoleMode > 0.5 ? 1.15 : 0.92), sat(a * 1.45));
-  bg += mix(uNebulaA * 0.55, uNebulaB * (uBlackHoleMode > 0.5 ? 1.08 : 0.88), shelf(fine * 0.72 + gas * 0.38, 5.0, d)) * sat(a * 1.22 - 0.16);
-  bg += uNebulaC * (uBlackHoleMode > 0.5 ? 0.96 : 0.72) * shelf((a - 0.50) * 2.2, 5.0, d);
+  // Per-system deep vacuum base + multi-layered nebula & warm core dust band
+  vec3 vacBase = mix(effDeep, vec3(0.055, 0.026, 0.008), uBlackHoleMode > 0.5 ? 0.45 : 0.0);
+  vec3 bg = mix(vacBase, effNebA * (uBlackHoleMode > 0.5 ? 1.12 : 0.96), sat(a * 1.42));
+  bg += mix(effNebA * 0.52, effNebB * (uBlackHoleMode > 0.5 ? 1.06 : 0.90), shelf(fine * 0.70 + gas * 0.38, 6.0, d)) * sat(a * 1.24 - 0.14);
+  bg += mix(effNebC, effBandWarm, 0.45) * (uBlackHoleMode > 0.5 ? 0.92 : 0.74) * shelf((a - 0.46) * 2.1, 6.0, d);
+
+  // Warm rim glow along dark dust-lane shoulders + subtle volumetric nebula filaments
+  float riftRim = sat(coreBelt * (1.0 - darkRift) * smoothstep(0.36, 0.78, fine)) * 0.55;
+  bg += effBandWarm * shelf(riftRim, 5.0, d) * 0.28;
+  float filWave = sin(gDir.x * 8.5 + gDir.z * 6.5 + warp.x * 5.0 + fine * 4.2);
+  float filaments = smoothstep(0.56, 0.95, 0.5 + 0.5 * filWave) * belt * smoothstep(0.34, 0.80, fine);
+  bg += effDustTint * shelf(filaments * 0.42 * effIon, 6.0, d) * 0.30;
+
   if (uBlackHoleMode > 0.5) {
     // Rich golden-amber cosmic radiance ribbons unique to Singularity Theia sector
     float warmDust = sat(belt * (0.48 + 0.72 * fine) + gas * 0.24);
-    bg += mix(vec3(0.42, 0.18, 0.04), vec3(0.95, 0.62, 0.18), shelf(fine, 4.0, d)) * shelf(warmDust * 0.52, 6.0, d) * 0.42;
+    bg += mix(vec3(0.42, 0.18, 0.04), vec3(0.95, 0.62, 0.18), shelf(fine, 4.0, d)) * shelf(warmDust * 0.52, 6.0, d) * 0.40;
   }
 
-  // Seamless 6-face cube starfield (3 cozy animated pixel layers!)
+  // Distinct directional cosmic sky landmark per star system
+  bg += renderLandmarkSky(r, effHorizon, effDustTint, effBandWarm, effIon, uLandmarkKind, d);
+
+  // Seamless 6-face cube starfield (varied color temperatures + dense cluster dust + 4-pt crosses)
   float faceId;
   vec2 suv;
   cubeFaceUV(r, faceId, suv);
-  float bandBoost = belt * 0.085;
-  vec3 starTint = uBlackHoleMode > 0.5 ? vec3(1.12, 0.94, 0.66) : vec3(1.0);
-  bg += cubeStarDust(faceId, suv, 72.0, 0.855, bandBoost) * 0.58 * starTint;
+  float bandBoost = belt * 0.085 * (1.0 - darkRift * 0.75);
+  float clusterMask = smoothstep(0.42, 0.82, gas) * belt * 0.07;
+  vec3 starTint = uBlackHoleMode > 0.5 ? vec3(1.12, 0.94, 0.66) : mix(vec3(1.0), effDustTint * 0.35 + 0.72, 0.28);
+  bg += cubeStarDust(faceId, suv, 72.0, 0.855, bandBoost + clusterMask) * 0.56 * starTint;
+  bg += cubeStarDust(faceId, suv + vec2(0.53, 0.29), 96.0, 0.875, clusterMask * 1.45) * 0.36 * mix(starTint, effDustTint, 0.35);
   bg += cubeStarDust(faceId, suv + vec2(0.37, 0.19), 40.0, 0.87, bandBoost * 0.75) * 0.74 * starTint;
   bg += cubeTwinkleCross(faceId, suv + vec2(0.11, 0.63), 19.0, 0.922, d) * starTint;
 
@@ -327,12 +465,14 @@ vec3 renderSpaceBackdrop(vec3 r, float d) {
     float w2 = fbm3(vec3(cos(spB) * 2.2 + 4.3, sin(spB) * 2.2 - 1.9, logP * 3.8 + uTime * 0.28));
     float windStreaks = smoothstep(0.36, 0.84, w1 * 0.60 + w2 * 0.48);
     float fineFilaments = smoothstep(0.54, 0.92, 0.5 + 0.5 * sin(spA * 2.0 + w2 * 4.2)) * smoothstep(0.30, 0.80, w2);
-    // Subtle 2%..10% translucent amber-gold & dusty sepia wind veil stronger closer to the singularity
-    float prox = mix(0.28, 1.0, smoothstep(2.6, 0.22, polar));
+    // Subtle 2%..10% translucent amber-gold & dusty sepia wind veil stronger closer to the singularity (suppressed inside <=0.14 core)
+    float prox = mix(0.28, 1.0, smoothstep(2.6, 0.22, polar)) * smoothstep(0.14, 0.24, polar);
     float dustOpacity = (0.022 + 0.068 * windStreaks + 0.032 * fineFilaments) * prox;
     vec3 dustCol = mix(vec3(0.88, 0.54, 0.20), vec3(1.00, 0.84, 0.46), fineFilaments);
     bg = mix(bg, bg + dustCol * 0.85, clamp(dustOpacity, 0.0, 0.11));
   }
+  // Smooth soft-shoulder HDR compression prior to POST_FS quantization so dither LUTs never clip harshly
+  bg = bg / (vec3(1.0) + max(bg - vec3(0.82), vec3(0.0)) * 0.42);
   return bg;
 }
 
@@ -448,8 +588,11 @@ void main() {
   }
   vec3 bg = renderSpaceBackdrop(bgRay, d);
   // Pure pitch-black core void inside Event Horizon so zero background leaks behind the Black Hole
-  if (uBlackHoleSphere.w > 1.0 && bhAlong > 0.0 && bhBRay < bhHorizonR) {
-    bg = vec3(0.0);
+  if (uBlackHoleSphere.w > 1.0 && bhAlong > 0.0) {
+    float coreAng = bhBRay / max(1.0, bhAlong);
+    if (bhBRay < bhHorizonR || (uBlackHoleMode > 0.5 && coreAng <= 0.14 && bhBRay < bhHorizonR * 1.08)) {
+      bg = vec3(0.0);
+    }
   }
 
   // Real 3D analytical Central Star + 4 Planets + Rings (true depth-sorted!)
@@ -1741,6 +1884,10 @@ void main() {
 `;
 
 export const SPACE_CLOUD_FS = `
+uniform vec3 uAtmosHorizon;
+uniform vec3 uDustTint;
+uniform float uShipSpeed;
+
 in vec2 vUv;
 in vec3 vSampleDir;
 flat in vec3 vCol;
@@ -1755,14 +1902,24 @@ void main() {
   // Smooth fade when flying through + gentle distance fade (zero hard clipping or striped cards!)
   float prox = smoothstep(95.0, 440.0, vDist) * (1.0 - smoothstep(14000.0, 28000.0, vDist));
   if (prox < 0.01) discard;
-  vec3 p = vSampleDir * 1.9 + vec3(vSeed * 1.37, vSeed * 0.73, vSeed * 2.11) + vec3(uTime * 0.015, -uTime * 0.008, 0.0);
+  float speedBias = clamp(uShipSpeed, 0.0, 1.5);
+  vec3 p = vSampleDir * vec3(1.85, 1.85, 1.85 + speedBias * 0.35)
+         + vec3(vSeed * 1.37, vSeed * 0.73, vSeed * 2.11)
+         + vec3(uTime * (0.015 + speedBias * 0.012), -uTime * 0.008, 0.0);
   float wisp = noise3(p) * 0.62 + noise3(p * 2.3 + 4.7) * 0.38;
   float edge = 1.0 - r * r;
   float falloff = edge * edge;
-  float alpha = falloff * smoothstep(0.24, 0.88, wisp) * prox * 0.24;
+  float coreMask = smoothstep(0.65, 0.0, r);
+  float rimMask = smoothstep(0.25, 0.92, r) * (1.0 - coreMask * 0.5);
+  float alpha = falloff * smoothstep(0.22, 0.88, wisp) * prox * (0.21 + 0.03 * speedBias);
   if (alpha < 0.004) discard;
-  vec3 lit = mix(vCol * 0.55, vCol * 1.15 + uSunColor * 0.16, wisp);
-  outColor = vec4(lit, alpha);
+  vec3 rimAcc = dot(uAtmosHorizon, uAtmosHorizon) > 1e-6 ? uAtmosHorizon : (vCol * 1.12 + uSunColor * 0.14);
+  vec3 coreAcc = dot(uDustTint, uDustTint) > 1e-6 ? mix(vCol * 1.10, uDustTint, 0.32) : (vCol * 1.15);
+  vec3 baseGrad = mix(vCol * 0.56, coreAcc + uSunColor * 0.14, sat(wisp * 0.82 + coreMask * 0.36));
+  vec3 lit = mix(baseGrad, mix(baseGrad, rimAcc, 0.48), rimMask * 0.55);
+  // Keep atmospheric cloud luminance smoothly inside linear range prior to POST_FS
+  lit = lit / (vec3(1.0) + max(lit - vec3(0.85), vec3(0.0)) * 0.35);
+  outColor = vec4(lit, clamp(alpha, 0.0, 0.24));
 }
 `;
 

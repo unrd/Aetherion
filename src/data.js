@@ -366,6 +366,15 @@ export const SYSTEMS = {
     nebulaC: [0.22, 0.24, 0.16],
     cloudTintA: [0.22, 0.64, 0.72],
     cloudTintB: [0.74, 0.46, 0.24],
+    atmosProfile: {
+      deepTint: [0.008, 0.020, 0.048],
+      bandWarmTint: [0.10, 0.44, 0.56],
+      horizonGlow: [0.20, 0.76, 0.88],
+      dustColor: [0.36, 0.88, 0.94],
+      dustDensity: 1.15,
+      ionStreak: 0.85,
+      landmarkKind: 'ion_arc',
+    },
     threat: 'АНОМАЛИЯ РОЯ',
     // Physical central Star at [0,0,0] — lethal thermal corona!
     star: {
@@ -536,6 +545,15 @@ export const SYSTEMS = {
     nebulaC: [0.38, 0.22, 0.12],
     cloudTintA: [0.46, 0.24, 0.58],
     cloudTintB: [0.32, 0.72, 0.88],
+    atmosProfile: {
+      deepTint: [0.012, 0.010, 0.042],
+      bandWarmTint: [0.30, 0.22, 0.56],
+      horizonGlow: [0.46, 0.68, 1.00],
+      dustColor: [0.68, 0.84, 1.00],
+      dustDensity: 0.95,
+      ionStreak: 0.80,
+      landmarkKind: 'glacial_halo',
+    },
     threat: 'КРИТИЧЕСКАЯ',
     star: {
       id: 'kryon_star',
@@ -675,6 +693,15 @@ export const SYSTEMS = {
     nebulaC: [0.34, 0.22, 0.14],
     cloudTintA: [0.46, 0.68, 0.84],
     cloudTintB: [0.92, 0.58, 0.30],
+    atmosProfile: {
+      deepTint: [0.010, 0.022, 0.040],
+      bandWarmTint: [0.16, 0.46, 0.40],
+      horizonGlow: [0.92, 0.66, 0.28],
+      dustColor: [0.42, 0.86, 0.78],
+      dustDensity: 1.00,
+      ionStreak: 0.74,
+      landmarkKind: 'nebula_spire',
+    },
     threat: 'ПИРАТСКИЙ ФРОНТИР',
     star: {
       id: 'aetheris_star',
@@ -863,6 +890,15 @@ export const SYSTEMS = {
     nebulaC: [0.16, 0.09, 0.08],
     cloudTintA: [0.22, 0.30, 0.42],
     cloudTintB: [0.58, 0.24, 0.16],
+    atmosProfile: {
+      deepTint: [0.022, 0.008, 0.014],
+      bandWarmTint: [0.46, 0.13, 0.08],
+      horizonGlow: [0.88, 0.32, 0.12],
+      dustColor: [0.92, 0.48, 0.22],
+      dustDensity: 1.20,
+      ionStreak: 0.68,
+      landmarkKind: 'ember_rift',
+    },
     threat: 'ЗАБРОШЕННЫЙ СЕКТОР',
     star: {
       id: 'erebus_star',
@@ -929,6 +965,15 @@ export const SYSTEMS = {
     nebulaC: [0.92, 0.62, 0.18],
     cloudTintA: [0.94, 0.56, 0.16],
     cloudTintB: [0.68, 0.26, 0.08],
+    atmosProfile: {
+      deepTint: [0.036, 0.016, 0.022],
+      bandWarmTint: [0.62, 0.32, 0.14],
+      horizonGlow: [0.56, 0.22, 0.48],
+      dustColor: [0.94, 0.68, 0.36],
+      dustDensity: 1.25,
+      ionStreak: 0.90,
+      landmarkKind: 'void_lensing',
+    },
     threat: 'ЭКСТРЕМАЛЬНАЯ ГРАВИТАЦИЯ',
     star: null,
     blackHole: {

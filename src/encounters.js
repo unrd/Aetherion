@@ -10,34 +10,37 @@ export { BOSS_ARCHETYPES };
 export const ENEMY_CLASSES = {
   raider: {
     id: 'raider',
+    role: 'raider',
     name: 'РЕЙДЕР',
     hp: 96,
     shield: 48,
     shieldRegen: 9,
-    speed: 122,
+    speed: 124,
     scale: 1.35,
     fireRate: 0.96,
     damage: 13,
     projSpeed: 540,
-    evasive: 0.55,
+    evasive: 0.58,
     missiles: false,
   },
   interceptor: {
     id: 'interceptor',
+    role: 'interceptor',
     name: 'ПЕРЕХВАТЧИК',
     hp: 78,
     shield: 40,
     shieldRegen: 11,
-    speed: 162,
+    speed: 168,
     scale: 1.25,
     fireRate: 0.72,
     damage: 11,
     projSpeed: 610,
-    evasive: 0.92,
+    evasive: 0.94,
     missiles: false,
   },
   gunship: {
     id: 'gunship',
+    role: 'gunship',
     name: 'КАНОНЕРКА',
     hp: 175,
     shield: 115,
@@ -153,14 +156,43 @@ export class FreeEncounterManager {
     }
   }
 
+  assignUnitAiFields(dr, roleOverride = null, squadSlot = 0, _totalInSquad = 1) {
+    if (!dr) return dr;
+    const role = roleOverride || dr.role || dr.kind || dr.enemyClass || 'raider';
+    dr.role = role;
+    dr.squadSlot = squadSlot;
+    dr.flankSign = squadSlot % 2 === 0 ? 1 : -1;
+    dr.aiPhase = role === 'gunship'
+      ? 'approach'
+      : (squadSlot % 2 === 0 ? 'approach' : 'flank_orbit');
+    dr.aiPhaseTimer = role === 'gunship'
+      ? 2.4 + squadSlot * 0.35
+      : (1.5 + squadSlot * 0.38);
+    dr.telegraphTimer = 0;
+    dr.evadeTimer = dr.evadeTimer || 0;
+    dr.evadeCd = dr.evadeCd || 0;
+    if (role === 'gunship' && dr.hasMissiles === undefined) dr.hasMissiles = true;
+    return dr;
+  }
+
   _waveMix(waveNum) {
     const total = WAVE_CONFIG.baseEnemies + Math.min(2, Math.max(0, waveNum - 1));
+    const cycleVariant = ((this.bossCycle || 0) + Math.max(0, waveNum - 1)) % 2;
+    let pattern;
+    if (waveNum <= 1) {
+      pattern = cycleVariant === 0
+        ? ['raider', 'interceptor', 'gunship']
+        : ['interceptor', 'raider', 'gunship'];
+    } else if (waveNum === 2) {
+      pattern = cycleVariant === 0
+        ? ['interceptor', 'interceptor', 'raider', 'gunship']
+        : ['raider', 'raider', 'gunship', 'interceptor'];
+    } else {
+      pattern = cycleVariant === 0
+        ? ['gunship', 'interceptor', 'raider', 'gunship', 'interceptor']
+        : ['interceptor', 'interceptor', 'raider', 'raider', 'gunship'];
+    }
     const mix = [];
-    const pattern = waveNum <= 1
-      ? ['raider', 'interceptor', 'gunship']
-      : waveNum === 2
-        ? ['raider', 'interceptor', 'gunship', 'interceptor']
-        : ['gunship', 'interceptor', 'raider', 'gunship', 'interceptor'];
     for (let i = 0; i < total; i++) {
       mix.push(pattern[i % pattern.length]);
     }
@@ -179,16 +211,19 @@ export class FreeEncounterManager {
 
     for (let i = 0; i < classes.length; i++) {
       const clsId = classes[i];
-      const ang = (i / classes.length) * TAU + Math.random() * 0.55;
+      const ang = (i / classes.length) * TAU + Math.random() * 0.45;
       const dist = rMin + Math.random() * (rMax - rMin);
-      const yOff = (Math.random() - 0.5) * 220;
+      const yOff = (i % 2 === 0 ? 1 : -1) * (50 + Math.random() * 90);
       const pos = [
         anchor[0] + Math.cos(ang) * dist,
         anchor[1] + yOff,
         anchor[2] + Math.sin(ang) * dist,
       ];
       const dr = app._spawnDrone(pos, anchor, false, clsId);
-      if (dr) dr.isWaveEnemy = true;
+      if (dr) {
+        dr.isWaveEnemy = true;
+        this.assignUnitAiFields(dr, clsId, i, classes.length);
+      }
     }
 
     this.waveActive = true;
@@ -198,8 +233,11 @@ export class FreeEncounterManager {
   linkCruiseEncounter(enc, drones) {
     if (!enc || !Array.isArray(drones) || !drones.length) return;
     if (this.app.gameMode !== 'free') return;
-    for (const dr of drones) {
-      if (dr) dr.isWaveEnemy = true;
+    for (let i = 0; i < drones.length; i++) {
+      const dr = drones[i];
+      if (!dr) continue;
+      dr.isWaveEnemy = true;
+      this.assignUnitAiFields(dr, dr.role || dr.kind || dr.enemyClass, i, drones.length);
     }
     this.combatZonePos = [...enc.pos];
     if (!this.app.boss?.alive && this.bossWarningTimer <= 0) {

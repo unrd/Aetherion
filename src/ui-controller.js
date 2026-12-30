@@ -165,7 +165,7 @@ export class AetherionUI {
     $('tacMainMenuBtn').onclick = () => app.returnToStart();
     $('btnHyperjump').addEventListener('click', () => app.triggerHyperjump(this.selectedJumpSysId));
     $('btnRespawn').addEventListener('click', () => app.respawnAtStation());
-    $('portCloseBtn').addEventListener('click', () => app.closeAirPort());
+    $('portCloseBtn').addEventListener('click', () => app.closeAirPort({ animate: true }));
     $('btnPortRepair').addEventListener('click', () => {
       app.repairAtAirPort();
       this.renderAirPort();
@@ -221,6 +221,10 @@ export class AetherionUI {
     $('deathOverlay').open = screen === 'dead';
     $('cutsceneOverlay').hidden = screen !== 'cutscene';
     $('flightHud').hidden = screen !== 'flight';
+    if (screen !== 'flight') this.clearCombatHud();
+    if (screen !== 'flight' || !this.app?.transitions?.active) {
+      this.syncCutsceneBar(this.app?.transitions || null);
+    }
 
     $('btnContinue').hidden = true;
     $('btnContinue').removeAttribute('active');
@@ -288,6 +292,110 @@ export class AetherionUI {
     const sLabel = muted ? 'ЗВУК: ВЫКЛ' : 'ЗВУК: ВКЛ';
     const sb = $('btnStartSound');
     if (sb && sb._label) sb._label.textContent = sLabel;
+  }
+
+  syncCutsceneBar(transitions) {
+    const app = this.app;
+    const hangarOwnsFade = Boolean(app?.hangar?.active && app?.screen === 'hangar');
+    if (!hangarOwnsFade) {
+      const fadeEl = $('hangarFade');
+      if (fadeEl) {
+        const a = transitions?.active ? clamp(transitions.fadeAlpha || 0, 0, 1) : 0;
+        fadeEl.hidden = a <= 0.005;
+        fadeEl.style.opacity = a.toFixed(3);
+      }
+    }
+
+    const barEl = $('cutsceneBarOverlay');
+    if (!barEl) return;
+    const active = Boolean(transitions?.active && app?.screen === 'flight' && ((transitions.letterbox || 0) > 0.005 || transitions.captionTitle));
+    barEl.hidden = !active;
+    if (!active) {
+      barEl.style.setProperty('--letterbox', '0');
+      return;
+    }
+    barEl.style.setProperty('--letterbox', clamp(transitions.letterbox || 0, 0, 1).toFixed(3));
+    const titleEl = $('cutsceneBarTitle');
+    const subEl = $('cutsceneBarSub');
+    const hintEl = $('cutsceneBarHint');
+    if (titleEl) titleEl.textContent = transitions.captionTitle || '';
+    if (subEl) subEl.textContent = transitions.captionSub || '';
+    if (hintEl) {
+      hintEl.hidden = !transitions.skippable;
+      if (transitions.skippable) hintEl.textContent = '[ПРОБЕЛ / ESC] — ПРОПУСТИТЬ';
+    }
+  }
+
+  clearCombatHud() {
+    const hm = $('hitmarker');
+    if (hm) hm.setAttribute('class', '');
+    const lp = $('lockProgressArc');
+    if (lp) lp.classList.remove('active');
+    const lb = $('missileLockBadge');
+    if (lb) lb.hidden = true;
+    const da = $('damageArc');
+    if (da) da.classList.remove('active');
+    const ct = $('combatToast');
+    if (ct) {
+      ct.classList.remove('show');
+      ct.hidden = true;
+    }
+  }
+
+  _syncCombatHud(app) {
+    const cs = app.combatState;
+    if (!cs || !app.shipAlive || app.warping || app.entryState !== 'none') {
+      this.clearCombatHud();
+      return;
+    }
+    const now = app.time || 0;
+
+    // 1. Reticle Hitmarker (.shield | .hull | .crit | .kill)
+    const hm = $('hitmarker');
+    if (hm) {
+      const hmActive = (cs.hitmarker?.until || 0) > now;
+      if (hmActive) {
+        const kind = cs.hitmarker.kind || 'hull';
+        hm.setAttribute('class', `active ${kind}`);
+      } else {
+        hm.setAttribute('class', '');
+      }
+    }
+
+    // 2. Missile Lock-On Progress Ring & ЗАХВАТ Badge
+    const lockProg = app.mode === 'space' ? clamp(cs.lockProgress || 0, 0, 1) : 0;
+    const lpArc = $('lockProgressArc');
+    const lpRing = $('missileLockRing');
+    const lpBadge = $('missileLockBadge');
+    if (lpArc && lpRing) {
+      lpArc.classList.toggle('active', lockProg > 0.02);
+      lpRing.setAttribute('stroke-dashoffset', String((289 * (1 - lockProg)).toFixed(1)));
+      lpRing.setAttribute('stroke', cs.lockReady ? '#ffe87a' : '#72d6e8');
+    }
+    if (lpBadge) {
+      lpBadge.hidden = !(app.mode === 'space' && cs.lockReady);
+    }
+
+    // 3. Directional Incoming Damage Arc
+    const da = $('damageArc');
+    if (da) {
+      const dmgActive = (cs.incomingUntil || 0) > now && Number.isFinite(cs.incomingAngle);
+      da.classList.toggle('active', dmgActive);
+      if (dmgActive) {
+        da.style.transform = `translate(-50%, -50%) rotate(${cs.incomingAngle.toFixed(3)}rad)`;
+      }
+    }
+
+    // 4. Short Combat Event Callout (100% Cyrillic)
+    const ct = $('combatToast');
+    if (ct) {
+      const toastActive = (cs.toast?.until || 0) > now && !!cs.toast?.text;
+      ct.hidden = !toastActive;
+      ct.classList.toggle('show', toastActive);
+      if (toastActive && ct.textContent !== cs.toast.text) {
+        ct.textContent = cs.toast.text;
+      }
+    }
   }
 
   showToast(text, duration = 2.8) {
@@ -1211,7 +1319,7 @@ export class AetherionUI {
     lockRing.setAttribute('stroke', lockP >= 0.99 ? '#ffe58f' : '#72d6e8');
 
     const promptEl = $('cruisePrompt');
-    if (app.shipAlive && app.mode === 'space' && !app.warping && app.entryState === 'none' && !sh.cruiseOn && app.gazeLockedTarget) {
+    if (app.shipAlive && app.mode === 'space' && !app.warping && app.entryState === 'none' && !sh.cruiseOn && app.gazeLockedTarget && !(app.transitions?.active && app.transitions.lockedInputs)) {
       promptEl.hidden = false;
       $('cruisePromptText').textContent = `КРУИЗ → ${app.gazeLockedTarget.name}`;
     } else {
@@ -1293,6 +1401,8 @@ export class AetherionUI {
       this.setAlert('');
     }
 
+    this._syncCombatHud(app);
+    this.syncCutsceneBar(app.transitions);
     this._render3dMarkers();
     this.updateTelemetry(false);
   }

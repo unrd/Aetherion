@@ -210,6 +210,7 @@ export function createFreshFreeProgress() {
     credits: 0,
     bossesDefeated: 0,
     selectedShip: 'aetherion',
+    discoveredSystems: ['aetheris'],
     upgrades: { cooling: 0, shield: 0, thruster: 0 },
     cargo: {},
     cargoSlots: new Array(CARGO_SLOTS_COUNT).fill(null),
@@ -223,10 +224,13 @@ export function loadFreeProgress() {
     const upg = raw.upgrades && typeof raw.upgrades === 'object' ? raw.upgrades : {};
     const shipId = PLAYER_SHIPS[raw.selectedShip] ? raw.selectedShip : 'aetherion';
     const cargo = raw.cargo && typeof raw.cargo === 'object' ? { ...raw.cargo } : {};
+    const discRaw = Array.isArray(raw.discoveredSystems) ? raw.discoveredSystems.filter((s) => SYSTEMS[s]) : [];
+    const discoveredSystems = discRaw.length ? [...new Set(['aetheris', ...discRaw])] : ['aetheris'];
     return {
       credits: Math.max(0, Math.round(Number(raw.credits) || 0)),
       bossesDefeated: Math.max(0, Math.round(Number(raw.bossesDefeated) || 0)),
       selectedShip: shipId,
+      discoveredSystems,
       upgrades: {
         cooling: clamp(Math.round(Number(upg.cooling) || 0), 0, 3),
         shield: clamp(Math.round(Number(upg.shield) || 0), 0, 3),
@@ -244,10 +248,13 @@ export function saveFreeProgress(prog) {
   try {
     const shipId = PLAYER_SHIPS[prog?.selectedShip] ? prog.selectedShip : 'aetherion';
     const cargo = prog?.cargo && typeof prog.cargo === 'object' ? prog.cargo : {};
+    const discRaw = Array.isArray(prog?.discoveredSystems) ? prog.discoveredSystems.filter((s) => SYSTEMS[s]) : [];
+    const discoveredSystems = discRaw.length ? [...new Set(['aetheris', ...discRaw])] : ['aetheris'];
     const clean = {
       credits: Math.max(0, Math.round(Number(prog?.credits) || 0)),
       bossesDefeated: Math.max(0, Math.round(Number(prog?.bossesDefeated) || 0)),
       selectedShip: shipId,
+      discoveredSystems,
       upgrades: {
         cooling: clamp(Math.round(Number(prog?.upgrades?.cooling) || 0), 0, 3),
         shield: clamp(Math.round(Number(prog?.upgrades?.shield) || 0), 0, 3),

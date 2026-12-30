@@ -12,6 +12,7 @@
 import { CRUISE_EVENT_TYPES, getVenatorBasis, SYSTEMS } from './data.js';
 import { StationHangarController } from './hangar.js';
 import { Map3DController } from './map3d.js';
+import { TransitionDirector } from './transitions.js';
 import {
   add, basisToQ, clamp, cross, damp, dot, ease, formatDist, len, lerp3, lookBasis,
   ma, mix, mul, qRotateLocal, qSlerp, qToBasis, rng, rollBasis, rotateMat3,
@@ -23,6 +24,11 @@ import {
   SHIP_SPEC, VALID_QUALITIES,
 } from './state.js';
 import { ENEMY_CLASSES, FreeEncounterManager } from './encounters.js';
+import {
+  computeAimVector, computeIncomingAngle, createCombatState, HITSTOP_MAX,
+  resetCombatState, segmentSphereHit, spawnTypedHitFx, stepCombatFxBursts,
+  stepDroneAi, stepMissileLock,
+} from './combat.js';
 import {
   addCargoItem, ALL_GOODS, buyPortUpgrade, buyTradeGood, ensureCargoSlots,
   repairAndRearmShip, rollCollisionCargoLoss, sellTradeGood,
@@ -46,6 +52,8 @@ class AetherionGame {
     this.freeProgress = loadFreeProgress();
     ensureCargoSlots(this.freeProgress);
     this.encounters = new FreeEncounterManager(this);
+    this.combatState = createCombatState();
+    this.combatFxBursts = [];
 
     this.renderer = new AetherionRenderer(this.canvas);
     this.renderer.setQualityMode(this.settings.quality);
@@ -222,7 +230,9 @@ class AetherionGame {
     };
 
     this.map3d = new Map3DController(this);
+    this.map3d.onTriggerHyperjump = (targetSysId) => this.triggerHyperjump(targetSysId);
     this.hangar = new StationHangarController(this);
+    this.transitions = new TransitionDirector(this);
     this.ui = new AetherionUI(this);
     this.renderer.onAssetProgress = (frac, label) => {
       this.ui.updateIntroProgress?.(frac, label);
@@ -762,6 +772,11 @@ class AetherionGame {
       evadeDir: Math.random() > 0.5 ? 1 : -1,
       flankSign: Math.random() > 0.5 ? 1 : -1,
       flankTimer: 2.5 + Math.random() * 2.5,
+      role: cls.id,
+      squadSlot: this.drones.length,
+      aiPhase: 'approach',
+      aiPhaseTimer: 1.4 + (this.drones.length % 4) * 0.35,
+      telegraphTimer: 0,
       phase: Math.random() * TAU,
       isMissionRaider,
     };
@@ -797,8 +812,39 @@ class AetherionGame {
     });
   }
 
+  _hasDiscoveredSystem(sysId) {
+    if (this.gameMode !== 'free' || !sysId) return true;
+    const list = this.freeProgress?.discoveredSystems;
+    if (!Array.isArray(list)) return sysId === 'aetheris';
+    return list.includes(sysId);
+  }
+
+  _markSystemDiscovered(sysId) {
+    if (this.gameMode !== 'free' || !sysId) return;
+    if (!Array.isArray(this.freeProgress.discoveredSystems)) {
+      this.freeProgress.discoveredSystems = ['aetheris'];
+    }
+    if (!this.freeProgress.discoveredSystems.includes(sysId)) {
+      this.freeProgress.discoveredSystems.push(sysId);
+      saveFreeProgress(this.freeProgress);
+    }
+  }
+
   startFreeFlight() {
+    this.transitions?.cancel?.({ silent: true, skipDomReset: true });
     this._releaseInputs();
+    this.warping = false;
+    this.warpTimer = 0;
+    this.warpTargetId = null;
+    this.warpSwapped = false;
+    this.warpBurstPlayed = false;
+    this.warpCharge = 0;
+    this.warpAmount = 0;
+    this.warpExit = 0;
+    this.flash = 0;
+    this.damageFlash = 0;
+    this.swarmGlitch = 0;
+    this.ui.setWarpBanner(false);
     this.gameMode = 'free';
     this.freeProgress = loadFreeProgress();
     ensureCargoSlots(this.freeProgress);
@@ -807,12 +853,16 @@ class AetherionGame {
     this.shipAlive = true;
     this.deathTimer = 0;
     this.missilesReady = stats.maxMissiles;
+    resetCombatState(this.combatState);
+    this.combatFxBursts.length = 0;
+    this.ui.clearCombatHud?.();
     this.cameraMode = this.settings.defaultView;
     this._loadSystem('aetheris', true);
     this.screen = 'flight';
     this.sectorBannerTimer = 4.2;
     this.lastFrame = 0;
     this.audio.setPaused(false);
+    this.transitions?.syncDomCleanup?.(this.ui, this.screen, this.tacticalReturnTo, () => this._releaseInputs());
     this.ui.syncOverlays(this.screen, this.tacticalReturnTo);
     this.ui.showToast(`${stats.name} · СИСТЕМА ЭТЕРИС`, 2.6);
   }
@@ -876,6 +926,7 @@ class AetherionGame {
 
   openAirPort() {
     if (!this.airPort || !this.shipAlive || this.mode !== 'surface') return;
+    this.transitions?.cancel?.({ silent: true, skipDomReset: true });
     this._releaseInputs();
     this.exitPointerLock();
     this.screen = 'port';
@@ -884,18 +935,27 @@ class AetherionGame {
     this.ship.shield = stats.maxShield;
     this.reentryHeat = 0;
     this.audio.playPickup();
-    this.ui.syncOverlays(this.screen, this.tacticalReturnTo);
+    this.transitions?.syncDomCleanup?.(this.ui, this.screen, this.tacticalReturnTo, () => this._releaseInputs());
     this.ui.renderAirPort();
   }
 
-  closeAirPort() {
+  closeAirPort(opts = {}) {
     if (this.screen !== 'port') return;
     this._releaseInputs();
     this.screen = 'flight';
     this.lastFrame = 0;
     this.audio.setPaused(false);
     this.ui.syncOverlays(this.screen, this.tacticalReturnTo);
-    this.ui.showToast('ОТСТЫКОВКА ОТ ПОРТА «АЭРОС»', 2.2);
+    if (opts?.animate && this.transitions) {
+      this.transitions.start('dock_exit', {
+        duration: 0.85,
+        initialFade: 0.72,
+        captionTitle: 'ВОЗДУШНЫЙ ПОРТ «АЭРОС»',
+        captionSub: 'ОТСТЫКОВКА · ВЫХОД В ПОЛЁТ',
+      });
+    } else {
+      this.ui.showToast('ОТСТЫКОВКА ОТ ПОРТА «АЭРОС»', 2.2);
+    }
   }
 
   buyTradeGood(goodId) {
@@ -947,29 +1007,61 @@ class AetherionGame {
   }
 
   returnToStart() {
+    this.transitions?.cancel?.({ silent: true, skipDomReset: true });
     this._releaseInputs();
     this.exitPointerLock();
     this.map3d?.closeImmediate();
     this.hangar?.closeImmediate?.();
+    this.warping = false;
+    this.warpTimer = 0;
+    this.warpTargetId = null;
+    this.warpSwapped = false;
+    this.warpBurstPlayed = false;
+    this.warpCharge = 0;
+    this.warpAmount = 0;
+    this.warpExit = 0;
+    this.flash = 0;
+    this.damageFlash = 0;
+    this.swarmGlitch = 0;
+    this.ui.setWarpBanner(false);
     this.screen = 'start';
     this.shipAlive = true;
     this.deathTimer = 0;
+    resetCombatState(this.combatState);
+    this.combatFxBursts.length = 0;
+    this.ui.clearCombatHud?.();
     this.audio.setPaused(true);
     if (this.mode === 'surface' || this.entryState !== 'none') {
       this._loadSystem(this.sys.id, true);
     }
-    this.ui.syncOverlays(this.screen, this.tacticalReturnTo);
+    this.transitions?.syncDomCleanup?.(this.ui, this.screen, this.tacticalReturnTo, () => this._releaseInputs());
   }
 
   respawnAtStation() {
+    this.transitions?.cancel?.({ silent: true, skipDomReset: true });
+    this.warping = false;
+    this.warpTimer = 0;
+    this.warpTargetId = null;
+    this.warpSwapped = false;
+    this.warpBurstPlayed = false;
+    this.warpCharge = 0;
+    this.warpAmount = 0;
+    this.warpExit = 0;
+    this.flash = 0;
+    this.damageFlash = 0;
+    this.swarmGlitch = 0;
+    this.ui.setWarpBanner(false);
     this.ship = this._makeShipState();
     this.shipAlive = true;
     this.deathTimer = 0;
     this.missilesReady = this.getActiveShipStats().maxMissiles;
+    resetCombatState(this.combatState);
+    this.combatFxBursts.length = 0;
+    this.ui.clearCombatHud?.();
     this._loadSystem(this.sys.id, true);
     this.screen = 'flight';
     this.audio.setPaused(false);
-    this.ui.syncOverlays(this.screen, this.tacticalReturnTo);
+    this.transitions?.syncDomCleanup?.(this.ui, this.screen, this.tacticalReturnTo, () => this._releaseInputs());
     this.ui.showToast(`ВОЗВРАЩЕНИЕ НА ОРБИТУ · ${this.sys.station?.name || this.sys.name}`);
   }
 
@@ -1055,27 +1147,44 @@ class AetherionGame {
   }
 
   // 3-Phase Gravitational Hyperjump
-  triggerHyperjump(targetSysId = null) {
+  triggerHyperjump(targetSysId = null, opts = {}) {
     if (this.mode !== 'space' || this.warping || this.entryState !== 'none' || !this.shipAlive) return;
+    if (this.transitions?.active && !opts?.fromTransition) return;
     const fallbackId = ['aetheris', 'ceto', 'kryon', 'erebus', 'theia'].find((id) => id !== this.sys.id) || 'ceto';
     const targetId = targetSysId && SYSTEMS[targetSysId] && targetSysId !== this.sys.id ? targetSysId : fallbackId;
-    // Start preloading destination sector GLBs immediately during the 4.5s hyperjump!
+    // Start preloading destination sector GLBs immediately during the hyperjump sequence!
     this.renderer.ensureSystemAssets?.(SYSTEMS[targetId]);
-    this.warpTargetId = targetId;
-    this.warping = true;
-    this.warpTimer = 0;
-    this.warpSwapped = false;
-    this.warpBurstPlayed = false;
-    this.warpCharge = 0;
-    this.warpAmount = 0;
-    this.warpExit = 0;
     this.ship.cruiseOn = false;
     this.cruiseTarget = null;
     this.screen = 'flight';
     this.audio.setPaused(false);
     this.ui.syncOverlays(this.screen, this.tacticalReturnTo);
-    this.audio.playHyperdrive();
-    this.ui.setWarpBanner(true, SYSTEMS[targetId].name, 0, 'ФАЗА 1/3 · ГРАВИТАЦИОННАЯ ЗАРЯДКА');
+
+    const beginWarp = () => {
+      this.warpTargetId = targetId;
+      this.warping = true;
+      this.warpTimer = 0;
+      this.warpSwapped = false;
+      this.warpBurstPlayed = false;
+      this.warpCharge = 0;
+      this.warpAmount = 0;
+      this.warpExit = 0;
+      this.audio.playHyperdrive();
+      this.ui.setWarpBanner(true, SYSTEMS[targetId].name, 0, 'ФАЗА 1/3 · ГРАВИТАЦИОННАЯ ЗАРЯДКА');
+    };
+
+    if (!opts?.fromTransition && !opts?.skipOut && this.transitions) {
+      this.transitions.start('hyperjump_out', {
+        targetSysId: targetId,
+        targetName: SYSTEMS[targetId].name,
+        duration: 0.95,
+        onComplete: ({ skipped }) => {
+          if (!skipped) beginWarp();
+        },
+      });
+      return;
+    }
+    beginWarp();
   }
 
   // -------------------------------------------------------------------------
@@ -1200,6 +1309,7 @@ class AetherionGame {
 
     window.addEventListener('pointermove', (e) => {
       if (this.screen !== 'flight' || this.warping || !this.shipAlive) return;
+      if (this.transitions?.active && this.transitions.lockedInputs) return;
       // 360° Free-Orbit Cruise Camera: mouse freely orbits around the S-swaying starfighter!
       const inCruiseOrbit = this.mode === 'space' && this.ship.cruiseOn && this.entryState === 'none';
       if (inCruiseOrbit) {
@@ -1265,6 +1375,7 @@ class AetherionGame {
         return;
       }
       if (this.screen !== 'flight' || this.warping || !this.shipAlive || isUi(e)) return;
+      if (this.transitions?.active && this.transitions.lockedInputs) return;
       e.preventDefault();
       if (!this.pointerLocked) this.requestPointerLock();
       if (e.button === 0) {
@@ -1317,6 +1428,20 @@ class AetherionGame {
         return;
       }
 
+      if (this.screen === 'flight' && this.transitions?.active) {
+        if (!e.repeat && this.transitions.skippable && (k === 'Escape' || k === 'Space')) {
+          e.preventDefault();
+          this.transitions.skip();
+          return;
+        }
+        if (this.transitions.lockedInputs) {
+          if (k === 'Tab' || k === 'Space' || k === 'Escape' || k === 'KeyF' || k === 'KeyM') {
+            e.preventDefault();
+          }
+          return;
+        }
+      }
+
       if (k === 'KeyM' && !e.repeat) {
         if (this.screen === 'tactical') {
           e.preventDefault();
@@ -1340,7 +1465,7 @@ class AetherionGame {
         e.preventDefault();
         if (this.screen === 'port') {
           if (window.ESUI) window.ESUI.playSound('back');
-          this.closeAirPort();
+          this.closeAirPort({ animate: true });
         } else if (this.screen === 'tactical') {
           if (window.ESUI) window.ESUI.playSound('back');
           this.closeTactical();
@@ -1404,10 +1529,33 @@ class AetherionGame {
       else if (k === 'KeyT') { e.preventDefault(); this.cycleLockedEnemy(); }
       else if (k === 'KeyF') {
         e.preventDefault();
+        if (this.transitions?.active) return;
         if (this.mode === 'surface' && this.nearAirPort && this.airPort) {
-          this.openAirPort();
+          if (this.transitions) {
+            this.transitions.start('air_port_approach', {
+              airPort: this.airPort,
+              duration: 0.95,
+              onComplete: ({ skipped }) => {
+                if (!skipped) this.openAirPort();
+              },
+            });
+          } else {
+            this.openAirPort();
+          }
         } else if (this.mode === 'space' && this.entryState === 'none' && this.nearStation && this.nearStationObj) {
-          this.hangar.open(false, this.nearStationObj);
+          const stObj = this.nearStationObj;
+          if (this.transitions) {
+            this.renderer.ensureHangarLoaded?.();
+            this.transitions.start('dock_approach', {
+              stationObj: stObj,
+              duration: 0.85,
+              onComplete: ({ skipped }) => {
+                if (!skipped) this.hangar.open(false, stObj, { fromTransition: true });
+              },
+            });
+          } else {
+            this.hangar.open(false, stObj);
+          }
         } else if (this.mode === 'space' && this.entryState === 'none' && this.orbitalCandidatePlanet) {
           this._beginVoluntaryEntry(this.orbitalCandidatePlanet);
         } else {
@@ -1694,6 +1842,9 @@ class AetherionGame {
       saveProgress(this.progress);
     }
     this.ui.showToast(`ПРОХОЖДЕНИЕ ОБЛАКОВ · ${planet.name}`, 3.2);
+    if (this.transitions && !this.transitions.active && this.screen === 'flight') {
+      this.transitions.start('atmo_entry', { planetName: planet.name, duration: 1.15 });
+    }
   }
 
   _exitPlanetToSpace() {
@@ -1753,6 +1904,9 @@ class AetherionGame {
       }
     }
     this.ui.showToast(`ВЫХОД НА ОРБИТУ · ${this.sys.name}`, 2.8);
+    if (this.transitions && !this.transitions.active && this.screen === 'flight') {
+      this.transitions.start('atmo_exit', { planetName: planet.name, duration: 1.15 });
+    }
   }
 
   _updateAtmosphereTransitions(dt) {
@@ -1962,9 +2116,10 @@ class AetherionGame {
     if (!sf || !this.planetData) return;
 
     // 1. Direct, responsive mouse yaw + sleek visual bank (gently biased nose-down during cloud breakout!)
+    const transLocked = Boolean(this.transitions?.active && this.transitions.lockedInputs);
     const stats = this.getActiveShipStats();
     const turnScale = stats.turnMult || 1.0;
-    const strafeIn = (this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0);
+    const strafeIn = transLocked ? 0 : ((this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0));
     const targetYawRate = turnX * 1.85 * turnScale;
     sf.yr = damp(sf.yr || 0, targetYawRate, 10.0, dt);
     sf.hdg += sf.yr * dt;
@@ -2028,8 +2183,10 @@ class AetherionGame {
     sf.pit = clamp(sf.pit + sf.pr * dt, -1.02, 1.24);
 
     // 3. Throttle 0%..100% (NO reverse! S brakes smoothly to 0% full hover!)
-    if (this.keys.KeyW) sh.throttle = clamp(sh.throttle + dt * 0.92, 0.0, 1.0);
-    if (this.keys.KeyS) sh.throttle = clamp(sh.throttle - dt * 1.15, 0.0, 1.0);
+    if (!transLocked) {
+      if (this.keys.KeyW) sh.throttle = clamp(sh.throttle + dt * 0.92, 0.0, 1.0);
+      if (this.keys.KeyS) sh.throttle = clamp(sh.throttle - dt * 1.15, 0.0, 1.0);
+    }
 
     const vTarget = (sh.throttle * 188 + (wantBoost ? 95 * stats.boostMult : 0)) * (stats.speedMult || 1.0);
     sf.spd = clamp(damp(sf.spd, vTarget, 3.6, dt), 0, 325);
@@ -2901,20 +3058,60 @@ class AetherionGame {
     }
   }
 
-  _damageTransport(tr, dmg, fromPlayer) {
+  _triggerHitFeedback({
+    surface = 'hull',
+    weapon = 'laser',
+    crit = false,
+    kill = false,
+    shieldBroke = false,
+    toastText = '',
+  } = {}) {
+    const cs = this.combatState;
+    if (cs) {
+      cs.hitmarker = {
+        until: this.time + (kill ? 0.28 : 0.18),
+        kind: kill ? 'kill' : crit ? 'crit' : surface === 'shield' ? 'shield' : 'hull',
+      };
+      if (kill || crit) {
+        cs.hitstop = Math.min(HITSTOP_MAX, Math.max(cs.hitstop || 0, kill ? 0.026 : 0.016));
+      }
+      if (toastText) {
+        cs.toast = { text: toastText, until: this.time + 1.5 };
+      }
+    }
+    if (shieldBroke) this.audio.playShieldBreak();
+    if (kill) this.audio.playKillConfirm();
+    else this.audio.playHitTyped(surface, weapon, crit);
+  }
+
+  _damageTransport(tr, dmg, fromPlayer, opts = null) {
     if (!tr || !tr.alive) return;
     tr.shieldDelay = 4.0;
+    const wasShielded = (tr.shield || 0) > 0;
     let rem = dmg;
-    if ((tr.shield || 0) > 0) {
-      const abs = Math.min(tr.shield, rem);
-      tr.shield -= abs;
-      rem -= abs;
+    let shieldAbsorbed = 0;
+    if (wasShielded) {
+      shieldAbsorbed = Math.min(tr.shield, rem);
+      tr.shield -= shieldAbsorbed;
+      rem -= shieldAbsorbed;
     }
     if (rem > 0) tr.hp -= rem;
-    if (fromPlayer) this.audio.playHit();
+    const shieldBroke = wasShielded && (tr.shield || 0) <= 0;
+    const kill = tr.hp <= 0;
+    if (fromPlayer) {
+      const surface = shieldAbsorbed > 0 && rem <= 0 ? 'shield' : 'hull';
+      this._triggerHitFeedback({
+        surface,
+        weapon: opts?.weapon || 'laser',
+        crit: !!opts?.crit,
+        kill,
+        shieldBroke,
+        toastText: kill ? 'ТРАНСПОРТ УНИЧТОЖЕН' : (shieldBroke ? 'ЩИТ ПРОБИТ' : ''),
+      });
+    }
     const conv = this.worldConvoys.find((c) => c.id === tr.convoyId);
     if (conv) conv.engaged = true;
-    if (tr.hp <= 0) {
+    if (kill) {
       tr.alive = false;
       this._spawnBreakup('ship', tr.pos, tr.vel || [0, 0, 0], tr.basis, tr.scale || 1.0);
       this._spawnDuskExplosion(tr.pos, true);
@@ -3537,7 +3734,7 @@ class AetherionGame {
       }
 
       b.fireCd -= dt;
-      if (b.fireCd <= 0 && d < 1700 && this.shipAlive) {
+      if (b.fireCd <= 0 && d < 1700 && this.shipAlive && !this.transitions?.active) {
         b.fireCd = b.fireRate || 1.65;
         const aim = unit(sub(add(this.ship.pos, mul(this.ship.vel, d / 540)), b.pos));
         if (b.isFreeBoss && b.archetypeId === 'bastion') {
@@ -3737,7 +3934,10 @@ class AetherionGame {
     }
   }
 
-  _spawnBlasterImpact(pos, kind = 'ground') {
+  _spawnBlasterImpact(pos, normalOrKind = 'ground', kindOpt = null, fxOpts = null) {
+    const normal = Array.isArray(normalOrKind) ? normalOrKind : null;
+    const kind = Array.isArray(normalOrKind) ? (kindOpt || 'ground') : (normalOrKind || 'ground');
+
     if (kind === 'water') {
       // Water splash droplets + compact expanding water ripple ring!
       this._spawnSurfaceBlast(pos, true, false);
@@ -3754,22 +3954,21 @@ class AetherionGame {
           28,
         );
       }
-    } else if (kind === 'metal') {
-      // Metallic ricochet plasma sparks + compact shock ring (zero PT.FIRE flash!)
-      this._puff(PT.RING, pos, 1.9, [0, 0, 0], 14, 0.22);
-      for (let i = 0; i < 8; i++) {
-        const a = Math.random() * TAU;
-        const el = (Math.random() - 0.5) * 2.2;
-        const spd = 22 + Math.random() * 44;
-        this._puff(
-          PT.SPARK,
-          pos,
-          0.7 + Math.random() * 0.7,
-          [Math.cos(a) * Math.cos(el) * spd, Math.sin(el) * spd, Math.sin(a) * Math.cos(el) * spd],
-          0,
-          0.32 + Math.random() * 0.34,
-          0,
-        );
+      if (!fxOpts?.quiet) this.audio.playHitTyped('hull', fxOpts?.weapon || 'laser', false);
+    } else if (kind === 'metal' || kind === 'shield' || kind === 'hull' || kind === 'crit' || kind === 'kill') {
+      // Typed ricochet / shield / armor sparks + compact shock ring + progFx quad bursts (zero PT.FIRE!)
+      const surface = kind === 'shield' ? 'shield' : kind === 'crit' ? 'crit' : 'hull';
+      spawnTypedHitFx({
+        pos,
+        normal,
+        surface,
+        crit: kind === 'crit' || !!fxOpts?.crit,
+        kill: kind === 'kill' || !!fxOpts?.kill,
+        puff: (t, p, sz, v, g, l, gr) => this._puff(t, p, sz, v, g, l, gr),
+        fxBursts: this.combatFxBursts,
+      });
+      if (!fxOpts?.quiet) {
+        this.audio.playHitTyped(surface === 'crit' ? 'hull' : surface, fxOpts?.weapon || 'laser', !!(kind === 'crit' || fxOpts?.crit));
       }
     } else {
       // Terrain / rock / tree impact: flying sparks + dust plume + ground flash ring (zero PT.FIRE!)
@@ -3798,8 +3997,8 @@ class AetherionGame {
           0.75 + Math.random() * 0.45,
         );
       }
+      if (!fxOpts?.quiet) this.audio.playHitTyped('hull', fxOpts?.weapon || 'laser', false);
     }
-    this.audio.playHit();
   }
 
   _firePrimary() {
@@ -3813,17 +4012,41 @@ class AetherionGame {
       this.ui.showToast('ПЕРЕГРЕВ ОРУДИЙ!', 1.2);
     }
     this.muzzleGlow = 0;
-    const fwd = sh.basis[2];
-    const boltVel = add(sh.vel, mul(fwd, 780));
+    let aimTargetPos = null;
+    let aimTargetVel = null;
+    if (this.lockedEnemy?.obj?.alive) {
+      if (this.lockedEnemy.kind === 'boss' && Array.isArray(this.boss?.zones)) {
+        let bestAlign = 0.95;
+        for (const z of this.boss.zones) {
+          if (!z.alive) continue;
+          const zPos = z.worldPos || this.encounters.getZoneWorldPos(this.boss, z);
+          const a = dot(unit(sub(zPos, sh.pos)), sh.basis[2]);
+          if (a > bestAlign) {
+            bestAlign = a;
+            aimTargetPos = zPos;
+            aimTargetVel = this.boss.vel || [0, 0, 0];
+          }
+        }
+      }
+      if (!aimTargetPos) {
+        aimTargetPos = this.lockedEnemy.pos;
+        aimTargetVel = this.lockedEnemy.vel || [0, 0, 0];
+      }
+    }
+    const aimDir = computeAimVector(sh.basis, sh.pos, this.mouseAim, aimTargetPos, aimTargetVel, 780);
+    const boltVel = add(sh.vel, mul(aimDir, 780));
     const muzzles = stats.muzzles || [[-2.15, -0.18, 3.6], [2.15, -0.18, 3.6]];
     const zLead = this.cameraMode === 1 ? 2.1 : 0.0;
     for (const mOff of muzzles) {
       const muzzle = add(sh.pos, rotateMat3(sh.basis, [mOff[0], mOff[1], mOff[2] + zLead]));
       this.projectiles.push({
         alive: true, fromPlayer: true, faction: 'player',
-        pos: muzzle, spawnPos: [...muzzle], dist: 0,
+        pos: muzzle, prevPos: [...muzzle], spawnPos: [...muzzle], dist: 0,
         vel: boltVel, damage: stats.damage, life: 1.85,
       });
+    }
+    if (this.combatState) {
+      this.combatState.recoilKick = clamp((this.combatState.recoilKick || 0) + 0.14, 0, 0.35);
     }
     this.audio.playLaser();
   }
@@ -3866,13 +4089,22 @@ class AetherionGame {
       consider(tr, 'transport', null, bonus);
     }
 
+    const lockedBonus = !!(this.combatState?.lockReady && best);
+    const damageMult = lockedBonus ? 1.20 : 1.0;
+    const turnMult = lockedBonus ? 1.45 : 1.0;
+
     this.missileRailFlip *= -1;
     const startPos = add(sh.pos, rotateMat3(sh.basis, [this.missileRailFlip * 3.15, -0.46, 0.2]));
     const dropVel = add(mul(fwd, Math.max(len(sh.vel), 85) + 22), mul(sh.basis[1], -11));
     this.missiles.push({
       alive: true, pos: startPos, vel: dropVel, basis: sh.basis, speed: len(dropVel),
-      age: 0, ignited: false, smokeDist: 0, damage: stats.damage * 3.4, target: best, life: 6.2,
+      age: 0, ignited: false, smokeDist: 0, damage: stats.damage * 3.4 * damageMult,
+      turnMult, lockedBonus, target: best, life: 6.2,
     });
+    if (lockedBonus) {
+      this.audio.playLockReady();
+      if (this.combatState) this.combatState.toast = { text: 'ПУСК ПО ЗАХВАТУ', until: this.time + 1.2 };
+    }
     this.audio.playMissile();
   }
 
@@ -3962,25 +4194,48 @@ class AetherionGame {
     }
   }
 
-  _damageEnemy(dr, dmg, fromPlayer) {
+  _damageEnemy(dr, dmg, fromPlayer, opts = null) {
     if (!dr || !dr.alive) return;
     dr.shieldDelay = 4.2;
     if (dr.isConvoy && dr.convoyId) {
       const conv = this.worldConvoys.find((c) => c.id === dr.convoyId);
       if (conv) conv.engaged = true;
     }
+    const wasShielded = (dr.shield || 0) > 0;
     let rem = dmg;
-    if ((dr.shield || 0) > 0) {
-      const abs = Math.min(dr.shield, rem);
-      dr.shield -= abs;
-      rem -= abs;
+    let shieldAbsorbed = 0;
+    if (wasShielded) {
+      shieldAbsorbed = Math.min(dr.shield, rem);
+      dr.shield -= shieldAbsorbed;
+      rem -= shieldAbsorbed;
     }
     if (rem > 0) dr.hp -= rem;
-    if (fromPlayer) this.audio.playHit();
-    if (dr.hp <= 0) {
+    const shieldBroke = wasShielded && (dr.shield || 0) <= 0;
+    const kill = dr.hp <= 0;
+    if (fromPlayer) {
+      const surface = shieldAbsorbed > 0 && rem <= 0 ? 'shield' : 'hull';
+      this._triggerHitFeedback({
+        surface,
+        weapon: opts?.weapon || 'laser',
+        crit: !!opts?.crit,
+        kill,
+        shieldBroke,
+        toastText: kill ? 'ЦЕЛЬ УНИЧТОЖЕНА' : (shieldBroke ? 'ЩИТ ПРОБИТ' : ''),
+      });
+    }
+    if (kill) {
       dr.alive = false;
       const cls = dr.kind || dr.enemyClass || 'drone';
       const breakupKind = cls === 'interceptor' || cls === 'gunship' ? cls : 'drone';
+      if (fromPlayer) {
+        spawnTypedHitFx({
+          pos: dr.pos,
+          surface: 'hull',
+          kill: true,
+          puff: (t, p, sz, v, g, l, gr) => this._puff(t, p, sz, v, g, l, gr),
+          fxBursts: this.combatFxBursts,
+        });
+      }
       this._spawnBreakup(breakupKind, dr.pos, dr.vel, dr.basis, dr.scale || 1.35);
       this._spawnDuskExplosion(dr.pos, true);
       if (this.gameMode === 'free' && fromPlayer) {
@@ -3995,7 +4250,7 @@ class AetherionGame {
     }
   }
 
-  _hitTestBoss(pos, extraRadius = 0) {
+  _hitTestBoss(pos, extraRadius = 0, prevPos = null) {
     const b = this.boss;
     if (!b || !b.alive) return { hit: false, zone: null };
     if (Array.isArray(b.zones)) {
@@ -4003,25 +4258,39 @@ class AetherionGame {
       for (const z of b.zones) {
         if (!z.alive) continue;
         const zPos = z.worldPos || this.encounters.getZoneWorldPos(b, z);
-        if (len(sub(pos, zPos)) < z.radius * bScale + extraRadius) {
-          return { hit: true, zone: z };
+        const rad = z.radius * bScale + extraRadius;
+        if (prevPos) {
+          const seg = segmentSphereHit(prevPos, pos, zPos, rad);
+          if (seg.hit) return { hit: true, zone: z, point: seg.point };
+        } else if (len(sub(pos, zPos)) < rad) {
+          return { hit: true, zone: z, point: pos };
         }
       }
     }
-    const hullR = b.hullRadius || 48;
-    if (len(sub(pos, b.pos)) < hullR + extraRadius) {
-      return { hit: true, zone: null };
+    const hullR = (b.hullRadius || 48) + extraRadius;
+    if (prevPos) {
+      const seg = segmentSphereHit(prevPos, pos, b.pos, hullR);
+      if (seg.hit) return { hit: true, zone: null, point: seg.point };
+    } else if (len(sub(pos, b.pos)) < hullR) {
+      return { hit: true, zone: null, point: pos };
     }
     return { hit: false, zone: null };
   }
 
-  _damageBossZone(zone, dmg) {
+  _damageBossZone(zone, dmg, opts = null) {
     const b = this.boss;
     if (!b || !b.alive || !zone || !zone.alive) return;
     const effDmg = zone.role === 'reactor' ? dmg * 1.5 : dmg;
     zone.hp = Math.max(0, zone.hp - effDmg);
-    this.audio.playHit();
-    if (zone.hp <= 0) {
+    const kill = zone.hp <= 0;
+    this._triggerHitFeedback({
+      surface: 'crit',
+      weapon: opts?.weapon || 'laser',
+      crit: true,
+      kill,
+      toastText: kill ? 'УЗЕЛ УНИЧТОЖЕН' : '',
+    });
+    if (kill) {
       const zPos = zone.worldPos || this.encounters.getZoneWorldPos(b, zone);
       this.encounters.onZoneDestroyed(b, zone);
       this._spawnDuskExplosion(zPos, true);
@@ -4070,12 +4339,14 @@ class AetherionGame {
     };
   }
 
-  _damageBoss(dmg) {
+  _damageBoss(dmg, opts = null) {
     const b = this.boss;
     if (!b || !b.alive) return;
+    const wasShielded = (b.shield || 0) > 0;
     let rem = dmg;
-    if ((b.shield || 0) > 0) {
-      const absorbed = Math.min(b.shield, rem);
+    let absorbed = 0;
+    if (wasShielded) {
+      absorbed = Math.min(b.shield, rem);
       b.shield -= absorbed;
       rem -= absorbed;
     }
@@ -4083,23 +4354,39 @@ class AetherionGame {
       const mult = b.isFreeBoss ? this.encounters.getHullDamageMultiplier(b) : 1.0;
       b.hp -= rem * mult;
     }
-    this.audio.playHit();
+    const shieldBroke = wasShielded && (b.shield || 0) <= 0;
+    const kill = b.hp <= 0;
+    this._triggerHitFeedback({
+      surface: absorbed > 0 && rem <= 0 ? 'shield' : 'hull',
+      weapon: opts?.weapon || 'laser',
+      crit: !!opts?.crit,
+      kill,
+      shieldBroke,
+      toastText: shieldBroke ? 'ЩИТ БОССА ПРОБИТ' : '',
+    });
     this.storyHudState.bossPct = clamp((b.hp / b.maxHp) * 100, 0, 100);
-    if (b.hp <= 0) {
+    if (kill) {
       this._handleBossDefeated();
     }
   }
 
-  _damagePlayer(amount) {
-    if (!this.shipAlive) return;
+  _damagePlayer(amount, attackerPos = null) {
+    if (!this.shipAlive || this.transitions?.active) return;
     const sh = this.ship;
     sh.shieldDelay = 3.2;
     this.damageFlash = clamp(this.damageFlash + 0.55, 0, 1);
+    if (attackerPos && this.combatState) {
+      this.combatState.incomingAngle = computeIncomingAngle(sh.basis, sh.pos, attackerPos);
+      this.combatState.incomingUntil = this.time + 0.45;
+    }
+    const wasShielded = sh.shield > 0;
     let rem = amount;
     if (sh.shield > 0) { const s = Math.min(sh.shield, rem); sh.shield -= s; rem -= s; }
     if (rem > 0 && sh.armor > 0) { const a = Math.min(sh.armor, rem); sh.armor -= a; rem -= a; }
     if (rem > 0) sh.hull = Math.max(0, sh.hull - rem);
-    this.audio.playHit();
+    const shieldBroke = wasShielded && sh.shield <= 0;
+    if (shieldBroke) this.audio.playShieldBreak();
+    else this.audio.playHitTyped(wasShielded && sh.shield > 0 ? 'shield' : 'hull', 'laser', false);
     if (sh.hull <= 0) {
       this.shipAlive = false;
       this.deathTimer = 2.6;
@@ -4107,6 +4394,10 @@ class AetherionGame {
       this.flash = 0.78;
       this.ship.cruiseOn = false;
       this.cruiseTarget = null;
+      this.transitions?.cancel?.({ silent: true });
+      resetCombatState(this.combatState);
+      this.combatFxBursts.length = 0;
+      this.ui.clearCombatHud?.();
       this._releaseInputs();
       this._spawnBreakup('ship', sh.pos, sh.vel, sh.basis, 1.0);
       this._spawnDuskExplosion(sh.pos, true);
@@ -4457,16 +4748,35 @@ class AetherionGame {
   _stepFlight(dt) {
     const sh = this.ship;
     const stats = this.getActiveShipStats();
+    if (this.transitions?.active) {
+      this.transitions.step(dt);
+      if (this.transitions?.type === 'hyperjump_out') {
+        const uWarp = clamp(this.transitions.t / Math.max(0.1, this.transitions.duration), 0, 1);
+        this.warpCharge = smooth(0, 1, uWarp) * 0.42;
+      } else if (!this.warping) {
+        this.warpCharge = damp(this.warpCharge, 0, 6.0, dt);
+      }
+    }
+    const transLocked = Boolean(this.transitions?.active && this.transitions.lockedInputs);
+    let simDt = dt;
+    if (this.combatState) {
+      this.combatState.recoilKick = damp(this.combatState.recoilKick || 0, 0, 14.0, dt);
+      if (this.combatState.hitstop > 0) {
+        this.combatState.hitstop = Math.max(0, this.combatState.hitstop - dt);
+        simDt = dt * 0.18;
+      }
+    }
+    stepCombatFxBursts(this.combatFxBursts, dt);
 
-    this._stepNpcs(dt);
-    this._stepAmbientTraffic(dt);
-    this._stepAbandonedWreckage(dt);
-    this._stepWorldConvoys(dt);
-    this._stepDebris(dt);
-    this._stepParticles(dt);
-    this._stepSurfaceBlasts(dt);
-    this._stepVolcanicAtmosphere(dt);
-    this._stepStormWeather(dt);
+    this._stepNpcs(simDt);
+    this._stepAmbientTraffic(simDt);
+    this._stepAbandonedWreckage(simDt);
+    this._stepWorldConvoys(simDt);
+    this._stepDebris(simDt);
+    this._stepParticles(simDt);
+    this._stepSurfaceBlasts(simDt);
+    this._stepVolcanicAtmosphere(simDt);
+    this._stepStormWeather(simDt);
     this.ui.stepRadio(dt);
     this.incomingMissileWarn = Math.max(0, this.incomingMissileWarn - dt);
     this.sectorBannerTimer = Math.max(0, this.sectorBannerTimer - dt);
@@ -4506,17 +4816,17 @@ class AetherionGame {
       sh.shield = Math.min(stats.maxShield, sh.shield + stats.shieldRegen * dt);
     }
 
-    if (this.fireHeld && !this.warping) this._firePrimary();
+    if (this.fireHeld && !this.warping && !transLocked) this._firePrimary();
 
     // Snappy, responsive mouse steering curve (light & effortless in both space and planets!)
     const dead = (v) => Math.sign(v) * Math.pow(clamp((Math.abs(v) - 0.04) / 0.96), 1.25);
-    const turnX = dead(this.mouseAim[0]);
-    const turnY = dead(this.mouseAim[1]);
-    const manualRoll = (this.keys.KeyQ ? 1 : 0) - (this.keys.KeyE ? 1 : 0);
+    const turnX = transLocked ? 0 : dead(this.mouseAim[0]);
+    const turnY = transLocked ? 0 : dead(this.mouseAim[1]);
+    const manualRoll = transLocked ? 0 : ((this.keys.KeyQ ? 1 : 0) - (this.keys.KeyE ? 1 : 0));
 
     // Smooth live cockpit flight stick deflection (responds to steering + keys!)
-    const stickTargetX = clamp(this.mouseAim[0] + ((this.keys.KeyD ? 0.45 : 0) - (this.keys.KeyA ? 0.45 : 0)) - manualRoll * 0.55, -1, 1);
-    const stickTargetY = clamp(this.mouseAim[1], -1, 1);
+    const stickTargetX = transLocked ? 0 : clamp(this.mouseAim[0] + ((this.keys.KeyD ? 0.45 : 0) - (this.keys.KeyA ? 0.45 : 0)) - manualRoll * 0.55, -1, 1);
+    const stickTargetY = transLocked ? 0 : clamp(this.mouseAim[1], -1, 1);
     this.cockpitStick = [
       damp(this.cockpitStick[0], stickTargetX, 11.5, dt),
       damp(this.cockpitStick[1], stickTargetY, 11.5, dt),
@@ -4526,7 +4836,7 @@ class AetherionGame {
       this.orbitExitStabilizeTimer = Math.max(0, this.orbitExitStabilizeTimer - dt);
     }
 
-    const wantBoost = !!(this.keys.ShiftLeft || this.keys.ShiftRight) && sh.boostEnergy > 0.05;
+    const wantBoost = !transLocked && !!(this.keys.ShiftLeft || this.keys.ShiftRight) && sh.boostEnergy > 0.05;
     if (wantBoost) {
       sh.boost = damp(sh.boost, 1, 8, dt);
       sh.boostEnergy = Math.max(0, sh.boostEnergy - dt * 0.30);
@@ -4557,7 +4867,7 @@ class AetherionGame {
         sh.q = qRotateLocal(sh.q, turnX * 1.92 * turnMult * steerFactor * dt, turnY * 1.62 * turnMult * steerFactor * dt, manualRoll * 2.15 * dt);
       } else if (!lockedCruise && sh.cruiseOn) {
         // Free Cruise (no target): gentle manual A/D/Q/E trim while mouse orbits 360° camera!
-        const keyTurn = (this.keys.KeyD ? 0.55 : 0) - (this.keys.KeyA ? 0.55 : 0);
+        const keyTurn = transLocked ? 0 : ((this.keys.KeyD ? 0.55 : 0) - (this.keys.KeyA ? 0.55 : 0));
         if (keyTurn || manualRoll) {
           sh.q = qRotateLocal(sh.q, keyTurn * dt, 0, manualRoll * 1.4 * dt);
         }
@@ -4691,7 +5001,7 @@ class AetherionGame {
       sh.basis = visBasis;
 
       // Throttle 0%..100% (NO reverse anywhere — S brings ship cleanly to 0% full stop!)
-      if (!lockedCruise) {
+      if (!lockedCruise && !transLocked) {
         if (this.keys.KeyW) sh.throttle = clamp(sh.throttle + dt * 0.90, 0.0, 1.0);
         if (this.keys.KeyS) sh.throttle = clamp(sh.throttle - dt * 1.18, 0.0, 1.0);
       }
@@ -4710,7 +5020,7 @@ class AetherionGame {
         ? Math.max(165, sh.throttle * baseMax + boostExtra * 0.5)
         : Math.min(cruiseApproachCap, sh.throttle * baseMax + boostExtra + cruiseExtra);
 
-      const strafe = (lockedCruise || sh.cruiseOn) ? 0 : ((this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0)) * 105 * speedMult;
+      const strafe = (lockedCruise || sh.cruiseOn || transLocked) ? 0 : ((this.keys.KeyD ? 1 : 0) - (this.keys.KeyA ? 1 : 0)) * 105 * speedMult;
       const desiredVel = add(mul(sh.flightBasis[2], forwardSpeed), mul(sh.flightBasis[0], strafe));
       const velDamp = lockedCruise ? 7.5 : 5.2;
       sh.vel = [
@@ -4889,122 +5199,127 @@ class AetherionGame {
 
     this._updateGazeLock(dt);
     this._updateLockedEnemy();
+    if (this.combatState) {
+      if (this.mode === 'space' && this.shipAlive && !this.warping && this.entryState === 'none') {
+        const lockTargets = [...this.drones, ...this.worldTransports];
+        stepMissileLock(
+          this.combatState,
+          dt,
+          sh.pos,
+          sh.basis[2],
+          lockTargets,
+          { boss: this.boss, getZoneWorldPos: (b, z) => this.encounters.getZoneWorldPos(b, z) },
+          (prog) => this.audio.playLockTick(prog),
+          () => {
+            this.audio.playLockReady();
+            this.combatState.toast = { text: 'РАКЕТНЫЙ ЗАХВАТ', until: this.time + 1.4 };
+          },
+        );
+      } else {
+        this.combatState.lockTargetId = null;
+        this.combatState.lockProgress = 0;
+        this.combatState.lockReady = false;
+        this.combatState.lastLockTickStep = 0;
+      }
+    }
     this._stepSolarHazard(dt);
     this._stepBlackHoleGravity(dt);
     this._updateAtmosphereTransitions(dt);
     this._stepCruiseSignals(dt);
     this._stepActiveEncounter(dt);
+    const prevBoss = this.boss;
     if (this.gameMode === 'free') this.encounters.step(dt);
+    if (this.boss && this.boss.alive && this.boss !== prevBoss && this.screen === 'flight' && this.transitions && !this.transitions.active) {
+      this.transitions.start('boss_arrival', {
+        bossName: this.boss.name,
+        bossPos: this.boss.pos,
+        duration: 1.80,
+        skippable: true,
+      });
+    }
     this._stepStory(dt);
 
-    // Tactical EVERSPACE 2 Pirate AI (Energy Shields + Regen, Predictive Lead, Flanking, Evasive Rolls & Gunship Missiles!)
+    const spaceStations = this.mode === 'space'
+      ? [...(this.sys.station ? [this.sys.station] : []), ...(this.sys.extraStations || [])]
+      : [];
+    const stationBounds = this.mode === 'space'
+      ? spaceStations.map((stObj) => ({ pos: stObj.pos, ...this._getStationCollisionBounds(stObj) }))
+      : [];
+    const extraObstacles = [];
+    if (this.mode === 'space') {
+      if (this.sys.venator) {
+        extraObstacles.push({ pos: this.sys.venator.pos, radius: this.sys.venator.radius || 5200 });
+      }
+      if (this.sys.abandonedStation?.parts) {
+        const ab = this.sys.abandonedStation;
+        for (const part of ab.parts) {
+          extraObstacles.push({ pos: add(ab.pos, part.offset), radius: part.radius || 2200 });
+        }
+      }
+    }
+
+    // Multi-Phase Role-Based Pirate AI (Interceptor, Raider, Gunship + Asteroid/Station Avoidance!)
     for (const dr of this.drones) {
       if (!dr.alive) continue;
       if (dr.isConvoy && dr.convoyId) {
         const conv = this.worldConvoys.find((c) => c.id === dr.convoyId);
         if (conv && !conv.engaged) continue;
       }
-      // Shield regeneration after 4.2s without taking hits
-      if (dr.shieldDelay > 0) dr.shieldDelay -= dt;
-      else if (dr.maxShield > 0 && dr.shield < dr.maxShield) {
-        dr.shield = Math.min(dr.maxShield, dr.shield + (dr.shieldRegen || 9) * dt);
-      }
-
-      const toShip = sub(sh.pos, dr.pos);
-      const d = len(toShip);
-      dr.evadeCd = Math.max(0, (dr.evadeCd || 0) - dt);
-      dr.evadeTimer = Math.max(0, (dr.evadeTimer || 0) - dt);
-      dr.flankTimer = (dr.flankTimer || 2.5) - dt;
-      if (dr.flankTimer <= 0) {
-        dr.flankTimer = 2.0 + Math.random() * 2.4;
-        dr.flankSign = -(dr.flankSign || 1);
-      }
-
-      let desiredDir;
-      let speedBoost = 1.0;
-      if (d < 1850) {
-        const dir = unit(toShip);
-        const side = unit([-dir[2], 0, dir[0]]);
-        const vert = [0, Math.sin(this.time * 1.35 + dr.phase) * 0.42, 0];
-
-        // Trigger evasive jink + barrel roll when player aims squarely at this fighter!
-        const playerAimDot = dot(sh.flightBasis[2], mul(dir, -1));
-        if (playerAimDot > 0.96 && d < 1050 && dr.evadeCd <= 0 && Math.random() < (dr.evasive || 0.45) * dt * 4.5) {
-          dr.evadeTimer = 0.85;
-          dr.evadeCd = 3.2;
-          dr.evadeDir = Math.random() > 0.5 ? 1 : -1;
-        }
-
-        if (dr.evadeTimer > 0) {
-          desiredDir = unit(add(add(mul(side, dr.evadeDir * 1.35), [0, 0.55 * dr.evadeDir, 0]), mul(dir, 0.25)));
-          speedBoost = 1.42;
-        } else {
-          const prefClose = dr.kind === 'gunship' ? 460 : 280;
-          const prefFar = dr.kind === 'gunship' ? 820 : 620;
-          const orbitWeight = d < prefClose ? -0.68 : d > prefFar ? 0.92 : 0.22;
-          desiredDir = unit(add(add(mul(dir, orbitWeight), mul(side, (dr.flankSign || 1) * 0.92)), vert));
-        }
-
-        // Predictive Lead Fire (punishes flying in straight lines!)
-        dr.fireCd -= dt;
-        const pSpd = dr.projSpeed || 540;
-        const leadPos = add(sh.pos, mul(sh.vel, clamp(d / pSpd, 0, 1.45) * 0.78));
-        const aimDir = unit(sub(leadPos, dr.pos));
-        if (dr.fireCd <= 0 && d < 1250 && dot(aimDir, dr.basis[2]) > 0.48 && dr.evadeTimer <= 0) {
-          dr.fireCd = (dr.fireRate || 0.96) + Math.random() * 0.45;
-          const burst = dr.kind === 'gunship' ? [-1, 1] : [0];
-          for (const s of burst) {
-            const muzzle = s === 0 ? add(dr.pos, mul(aimDir, 5)) : add(dr.pos, rotateMat3(dr.basis, [s * 3.5, 0, 5]));
-            this.projectiles.push({
-              alive: true, fromPlayer: false, faction: 'enemy',
-              pos: muzzle, vel: mul(aimDir, pSpd), damage: dr.projDamage || 13, life: 2.5,
-            });
-          }
-        }
-
-        // Gunships periodically launch warned enemy homing missiles!
-        if (dr.hasMissiles && this.shipAlive) {
-          dr.missileCd = (dr.missileCd ?? 5.5) - dt;
-          if (dr.missileCd <= 0 && d > 360 && d < 1450) {
-            dr.missileCd = 7.5 + Math.random() * 3.5;
-            this.incomingMissileWarn = 2.6;
-            this.audio.playAgcasWarn();
-            this.missiles.push({
-              alive: true, fromEnemy: true,
-              pos: add(dr.pos, mul(dir, 8)), vel: mul(dir, 145), basis: dr.basis, speed: 145,
-              age: 0, ignited: false, smokeDist: 0, damage: 28,
-              target: { obj: sh, kind: 'player' }, life: 5.2,
-            });
-          }
-        }
-      } else {
-        const patrol = add(dr.home, [Math.cos(this.time * 0.35 + dr.phase) * 320, Math.sin(this.time * 0.5 + dr.phase) * 80, Math.sin(this.time * 0.35 + dr.phase) * 320]);
-        desiredDir = unit(sub(patrol, dr.pos));
-      }
-      const tv = mul(desiredDir, (dr.speed || 120) * speedBoost);
-      dr.vel = [damp(dr.vel[0], tv[0], 3.4, dt), damp(dr.vel[1], tv[1], 3.4, dt), damp(dr.vel[2], tv[2], 3.4, dt)];
-      dr.pos = add(dr.pos, mul(dr.vel, dt));
-      if (this.mode === 'surface' && this.planetData) {
-        const minDrY = this.activePlanet?.hasSolidGround === false
-          ? 45
-          : Math.max(0, sampleHeightmap(this.planetData.cpuH16, dr.pos[0], dr.pos[2])) + 55;
-        if (dr.pos[1] < minDrY) dr.pos[1] = minDrY;
-      }
-      const baseDrBasis = lookBasis(len(dr.vel) > 1 ? dr.vel : desiredDir);
-      const evadeRoll = dr.evadeTimer > 0 ? ease(1 - dr.evadeTimer / 0.85) * TAU * dr.evadeDir : 0;
-      dr.basis = evadeRoll ? rollBasis(baseDrBasis, evadeRoll) : baseDrBasis;
+      stepDroneAi(dr, {
+        dt: simDt,
+        time: this.time,
+        shipPos: sh.pos,
+        shipVel: sh.vel,
+        shipFwd: sh.flightBasis[2],
+        shipAlive: this.shipAlive,
+        mode: this.mode,
+        asteroids: this.asteroids,
+        stationBounds,
+        obstacles: extraObstacles,
+        planetData: this.planetData,
+        sampleHeightmap: this.mode === 'surface' ? sampleHeightmap : null,
+        hasSolidGround: this.activePlanet?.hasSolidGround !== false,
+        onTelegraph: (gunship) => {
+          this.audio.playAgcasWarn();
+          spawnTypedHitFx({
+            pos: add(gunship.pos, mul(gunship.basis?.[2] || [0, 0, 1], 8)),
+            surface: 'crit',
+            puff: (t, p, sz, v, g, l, gr) => this._puff(t, p, sz, v, g, l, gr),
+            fxBursts: this.combatFxBursts,
+          });
+        },
+        onFireProjectile: ({ pos, vel, damage, life, drone }) => {
+          if (this.transitions?.active) return;
+          this.projectiles.push({
+            alive: true, fromPlayer: false, faction: 'enemy',
+            pos, prevPos: [...pos], originPos: [...drone.pos],
+            vel, damage, life,
+          });
+        },
+        onFireMissile: ({ pos, vel, basis, speed, damage, life, drone }) => {
+          if (this.transitions?.active) return;
+          this.incomingMissileWarn = 2.6;
+          this.audio.playAgcasWarn();
+          this.missiles.push({
+            alive: true, fromEnemy: true,
+            pos, originPos: [...drone.pos], vel, basis, speed,
+            age: 0, ignited: false, smokeDist: 0, damage,
+            target: { obj: sh, kind: 'player' }, life,
+          });
+        },
+      });
     }
 
     // Physical 3D Dusk-Sim Homing Missiles (Player + Hostile Gunship Missiles!)
     for (const ms of this.missiles) {
       if (!ms.alive) continue;
-      ms.age += dt;
+      ms.age += simDt;
       if (ms.age >= ms.life) { ms.alive = false; this._spawnDuskExplosion(ms.pos, false); continue; }
       let dir = unit(ms.vel);
       if (ms.age >= 0.16) {
         if (!ms.ignited) { ms.ignited = true; this.audio.playMissileIgnition(); }
         const maxSpd = ms.fromEnemy ? 390 : 560;
-        ms.speed = Math.min(maxSpd, ms.speed + (ms.fromEnemy ? 240 : 420) * dt);
+        ms.speed = Math.min(maxSpd, ms.speed + (ms.fromEnemy ? 240 : 420) * simDt);
         const tgtOk = ms.fromEnemy
           ? (this.shipAlive && this.ship.rollTimer >= 0.85) // Barrel roll [R] breaks enemy missile lock!
           : (ms.target?.obj?.alive && (ms.target.kind !== 'boss_zone' || this.boss?.alive));
@@ -5015,53 +5330,55 @@ class AetherionGame {
           const toT = sub(targetPos, ms.pos);
           const D = len(toT), u = unit(toT);
           const ang = Math.acos(clamp(dot(dir, u), -1, 1));
-          const maxTurn = (ms.fromEnemy ? 1.85 : (D < 120 ? 8.5 : 2.1 + ms.age * 3.0)) * dt;
+          const turnBonus = ms.fromEnemy ? 1.0 : (ms.turnMult || 1.0);
+          const maxTurn = (ms.fromEnemy ? 1.85 : (D < 120 ? 8.5 : 2.1 + ms.age * 3.0) * turnBonus) * simDt;
           dir = unit(lerp3(dir, u, ang > 1e-4 ? Math.min(1, maxTurn / ang) : 1));
         }
         ms.vel = mul(dir, ms.speed);
-        ms.smokeDist += ms.speed * dt;
+        ms.smokeDist += ms.speed * simDt;
         while (ms.smokeDist > 5.8) {
           ms.smokeDist -= 5.8;
           this._puff(PT.SMOKE, add(ms.pos, mul(dir, -2.5 - ms.smokeDist)), 1.2 + Math.random() * 0.7,
             [(Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4], 3.2, 1.6 + Math.random() * 0.8);
         }
       }
-      ms.pos = add(ms.pos, mul(ms.vel, dt));
+      const prevMsPos = [...ms.pos];
+      ms.pos = add(ms.pos, mul(ms.vel, simDt));
       ms.basis = lookBasis(dir, Math.abs(dir[1]) > 0.96 ? [0, 0, -1] : Y_AXIS);
 
       let hit = false;
       if (ms.fromEnemy) {
-        if (this.shipAlive && len(sub(ms.pos, sh.pos)) < 11.5) {
+        if (this.shipAlive && !this.transitions?.active && segmentSphereHit(prevMsPos, ms.pos, sh.pos, 11.5).hit) {
           ms.alive = false;
           this._spawnDuskExplosion(ms.pos, true);
-          this._damagePlayer(ms.damage);
+          this._damagePlayer(ms.damage, ms.originPos || prevMsPos);
           hit = true;
         }
         continue;
       }
       if (this.mode === 'space' && this.boss?.alive) {
-        const bHit = this._hitTestBoss(ms.pos, 8);
+        const bHit = this._hitTestBoss(ms.pos, 8, prevMsPos);
         if (bHit.hit) {
           ms.alive = false;
-          this._spawnDuskExplosion(ms.pos, true);
-          if (bHit.zone) this._damageBossZone(bHit.zone, ms.damage);
-          else this._damageBoss(ms.damage);
+          this._spawnDuskExplosion(bHit.point || ms.pos, true);
+          if (bHit.zone) this._damageBossZone(bHit.zone, ms.damage, { weapon: 'missile', crit: true });
+          else this._damageBoss(ms.damage, { weapon: 'missile' });
           hit = true;
         }
       }
       if (!hit) {
         for (const dr of this.drones) {
           if (!dr.alive) continue;
-          if (len(sub(ms.pos, dr.pos)) < 16) {
-            ms.alive = false; this._spawnDuskExplosion(ms.pos, true); this._damageEnemy(dr, ms.damage, true); hit = true; break;
+          if (segmentSphereHit(prevMsPos, ms.pos, dr.pos, 16).hit) {
+            ms.alive = false; this._spawnDuskExplosion(ms.pos, true); this._damageEnemy(dr, ms.damage, true, { weapon: 'missile', crit: !!ms.lockedBonus }); hit = true; break;
           }
         }
       }
       if (!hit && this.mode === 'space') {
         for (const tr of this.worldTransports) {
           if (!tr.alive) continue;
-          if (len(sub(ms.pos, tr.pos)) < 64) {
-            ms.alive = false; this._spawnDuskExplosion(ms.pos, true); this._damageTransport(tr, ms.damage, true); hit = true; break;
+          if (segmentSphereHit(prevMsPos, ms.pos, tr.pos, 64).hit) {
+            ms.alive = false; this._spawnDuskExplosion(ms.pos, true); this._damageTransport(tr, ms.damage, true, { weapon: 'missile' }); hit = true; break;
           }
         }
       }
@@ -5080,7 +5397,7 @@ class AetherionGame {
       } else if (!hit && this.mode === 'space') {
         for (const a of this.asteroids) {
           if (!a.alive) continue;
-          if (len(sub(ms.pos, a.pos)) < a.radius + 7) {
+          if (segmentSphereHit(prevMsPos, ms.pos, a.pos, a.radius + 7).hit) {
             ms.alive = false; a.hp -= ms.damage; this._spawnDuskExplosion(ms.pos, true);
             if (a.hp <= 0) a.alive = false;
             hit = true;
@@ -5090,7 +5407,7 @@ class AetherionGame {
         if (!hit && this.sys.abandonedStation?.parts) {
           const ab = this.sys.abandonedStation;
           for (const part of ab.parts) {
-            if (len(sub(ms.pos, add(ab.pos, part.offset))) < (part.radius || 2200) + 6) {
+            if (segmentSphereHit(prevMsPos, ms.pos, add(ab.pos, part.offset), (part.radius || 2200) + 6).hit) {
               ms.alive = false;
               this._spawnDuskExplosion(ms.pos, true);
               hit = true;
@@ -5101,37 +5418,38 @@ class AetherionGame {
       }
     }
 
-    // Plasma Cannon Projectiles (with full Terrain, Water, Station, Venator & Freighter impact physics!)
-    const spaceStations = this.mode === 'space'
-      ? [...(this.sys.station ? [this.sys.station] : []), ...(this.sys.extraStations || [])]
-      : [];
+    // Swept Plasma Cannon Projectiles (zero tunneling + Terrain, Water, Station, Venator & Freighter impacts!)
     for (const pr of this.projectiles) {
       if (!pr.alive) continue;
-      pr.life -= dt;
+      pr.life -= simDt;
       if (pr.life <= 0) { pr.alive = false; continue; }
-      const prevPos = pr.pos;
-      pr.pos = add(pr.pos, mul(pr.vel, dt));
+      const prevPos = pr.prevPos ? [...pr.prevPos] : [...pr.pos];
+      pr.prevPos = [...pr.pos];
+      pr.pos = add(pr.pos, mul(pr.vel, simDt));
       pr.dist = (pr.dist || 0) + len(sub(pr.pos, prevPos));
 
       let hit = false;
       if (pr.fromPlayer || pr.faction === 'ally') {
         if (this.mode === 'space' && this.boss?.alive) {
-          const bHit = this._hitTestBoss(pr.pos, 4);
+          const bHit = this._hitTestBoss(pr.pos, 4, prevPos);
           if (bHit.hit) {
             pr.alive = false;
-            this._spawnDuskExplosion(pr.pos, false, true);
-            if (bHit.zone) this._damageBossZone(bHit.zone, pr.damage);
-            else this._damageBoss(pr.damage);
+            const impactPos = bHit.point || pr.pos;
+            this._spawnBlasterImpact(impactPos, bHit.zone ? 'crit' : ((this.boss.shield || 0) > 0 ? 'shield' : 'metal'), null, { quiet: true });
+            if (bHit.zone) this._damageBossZone(bHit.zone, pr.damage, { weapon: 'laser' });
+            else this._damageBoss(pr.damage, { weapon: 'laser' });
             hit = true;
           }
         }
         if (!hit) {
           for (const dr of this.drones) {
             if (!dr.alive) continue;
-            if (len(sub(pr.pos, dr.pos)) < 10.5) {
+            const seg = segmentSphereHit(prevPos, pr.pos, dr.pos, 10.5);
+            if (seg.hit) {
               pr.alive = false;
-              this._spawnBlasterImpact(pr.pos, 'metal');
-              this._damageEnemy(dr, pr.damage, pr.fromPlayer);
+              const impactKind = (dr.shield || 0) > 0 ? 'shield' : 'metal';
+              this._spawnBlasterImpact(seg.point, impactKind, null, { quiet: !!pr.fromPlayer });
+              this._damageEnemy(dr, pr.damage, pr.fromPlayer, { weapon: 'laser' });
               hit = true;
               break;
             }
@@ -5140,10 +5458,12 @@ class AetherionGame {
         if (!hit && this.mode === 'space') {
           for (const tr of this.worldTransports) {
             if (!tr.alive) continue;
-            if (len(sub(pr.pos, tr.pos)) < 58) {
+            const seg = segmentSphereHit(prevPos, pr.pos, tr.pos, 58);
+            if (seg.hit) {
               pr.alive = false;
-              this._spawnBlasterImpact(pr.pos, 'metal');
-              this._damageTransport(tr, pr.damage, pr.fromPlayer);
+              const impactKind = (tr.shield || 0) > 0 ? 'shield' : 'metal';
+              this._spawnBlasterImpact(seg.point, impactKind, null, { quiet: !!pr.fromPlayer });
+              this._damageTransport(tr, pr.damage, pr.fromPlayer, { weapon: 'laser' });
               hit = true;
               break;
             }
@@ -5152,20 +5472,24 @@ class AetherionGame {
         if (!hit && pr.fromPlayer && this.mode === 'space') {
           for (const a of this.asteroids) {
             if (!a.alive) continue;
-            if (len(sub(pr.pos, a.pos)) < a.radius + 4) {
+            const seg = segmentSphereHit(prevPos, pr.pos, a.pos, a.radius + 4);
+            if (seg.hit) {
               pr.alive = false;
               a.hp -= pr.damage;
-              this._spawnBlasterImpact(pr.pos, 'metal');
+              this._spawnBlasterImpact(seg.point, 'metal');
               if (a.hp <= 0) { a.alive = false; this._spawnDuskExplosion(a.pos, true); }
               hit = true;
               break;
             }
           }
         }
-      } else if (len(sub(pr.pos, sh.pos)) < 6.8) {
-        pr.alive = false;
-        this._damagePlayer(pr.damage);
-        hit = true;
+      } else if (!this.transitions?.active) {
+        const seg = segmentSphereHit(prevPos, pr.pos, sh.pos, 6.8);
+        if (seg.hit) {
+          pr.alive = false;
+          this._damagePlayer(pr.damage, pr.originPos || prevPos);
+          hit = true;
+        }
       }
 
       // World solid impact physics (terrain/rocks/trees, water/storm ocean, stations, Venator, freighters!)
@@ -5326,7 +5650,31 @@ class AetherionGame {
     if (t >= 1) {
       this.warping = false; this.warpCharge = 0; this.warpAmount = 0; this.warpExit = 0;
       this.ui.setWarpBanner(false);
-      this.ui.showToast(`ПРИБЫТИЕ: ${this.sys.name}`, 3.4);
+      if (this.transitions) {
+        const isFirstDiscovery = this.gameMode === 'free' && !this._hasDiscoveredSystem(this.sys.id);
+        if (isFirstDiscovery) {
+          this._markSystemDiscovered(this.sys.id);
+          this.transitions.start('system_discovery', {
+            sys: this.sys,
+            duration: 1.85,
+            skippable: true,
+            onComplete: () => {
+              this.ui.showToast(`ОТКРЫТ СЕКТОР: ${this.sys.name}`, 3.4);
+            },
+          });
+        } else {
+          this.transitions.start('hyperjump_in', {
+            sys: this.sys,
+            duration: 1.85,
+            skippable: true,
+            onComplete: () => {
+              this.ui.showToast(`ПРИБЫТИЕ: ${this.sys.name}`, 3.4);
+            },
+          });
+        }
+      } else {
+        this.ui.showToast(`ПРИБЫТИЕ: ${this.sys.name}`, 3.4);
+      }
     }
   }
 
@@ -5434,7 +5782,7 @@ class AetherionGame {
     if (this.cameraMode === 1) {
       const fovDeg = clamp(this.settings.cockpitFov ?? 82, 60, 110);
       const fovFocal = 0.5 / Math.tan((fovDeg * 0.5) * (Math.PI / 180));
-      const seatZ = 1.55 - (fovDeg - 82) * 0.0045;
+      const seatZ = 1.55 - (fovDeg - 82) * 0.0045 - (this.combatState?.recoilKick || 0) * 0.32;
       this.cam.pos = add(add(sh.pos, rotateMat3(sh.basis, [0, 0.78, seatZ])), mul(shake, 0.20));
       this.cam.basis = sh.basis;
       this.cam.focal = damp(this.cam.focal, fovFocal + this.warpCharge * 0.14, 10.0, dt);
@@ -5481,7 +5829,8 @@ class AetherionGame {
     } else {
       // Smooth EVERSPACE 2 Chase Cam (looks naturally downward along diving nose during cloud breakout!)
       const breakoutTilt = this.landingBreakoutTimer > 0 ? smooth(0, 2.4, this.landingBreakoutTimer) : 0;
-      const tgt = [-this.mouseAim[0] * 0.95, 3.65 + breakoutTilt * 1.45 - this.mouseAim[1] * 0.42, -14.8 - sh.boost * 1.5];
+      const recoilZ = (this.combatState?.recoilKick || 0) * 1.1;
+      const tgt = [-this.mouseAim[0] * 0.95, 3.65 + breakoutTilt * 1.45 - this.mouseAim[1] * 0.42, -14.8 - sh.boost * 1.5 - recoilZ];
       this.camLocalOff = [
         damp(this.camLocalOff[0], tgt[0], 7.0, dt),
         damp(this.camLocalOff[1], tgt[1], 7.0, dt),
@@ -5496,9 +5845,35 @@ class AetherionGame {
       this.cam.showShip = true;
       this.cam.isCockpit = false;
     }
+
+    if (this.transitions?.applyToCamera(this.cam)) {
+      clampCamFloor();
+    }
   }
 
   _renderCurrent() {
+    let renderLines = this.speedLines;
+    if (this.combatFxBursts?.length) {
+      const bursts = [];
+      for (let i = 0; i < this.combatFxBursts.length; i++) {
+        const b = this.combatFxBursts[i];
+        const k = clamp(1 - b.age / Math.max(0.01, b.life), 0, 1);
+        if (k <= 0.02) continue;
+        const diff = sub(b.a, b.b);
+        const l = len(diff);
+        if (l < 1e-4) continue;
+        bursts.push({
+          pos: b.a,
+          dir: mul(diff, 1 / l),
+          len: l,
+          width: b.widthA * k,
+          col: b.rgb,
+          alpha: b.alpha * k,
+        });
+      }
+      if (bursts.length) renderLines = [...this.speedLines, ...bursts];
+    }
+
     this.renderer.renderScene({
       cam: this.cam, sys: this.sys, time: this.time, mode: this.mode,
       activePlanet: this.activePlanet, planetData: this.planetData,
@@ -5520,7 +5895,7 @@ class AetherionGame {
       aeroBuoys: this.aeroBuoys, airPort: this.airPort, blackBoxes: this.blackBoxes,
       asteroids: this.asteroids, spaceClouds: this.spaceClouds, debris: this.debris, abandonedDebris: this.abandonedDebris,
       projectiles: this.projectiles, missiles: this.missiles, particles: this.particles,
-      ionTrails: this.ionTrails, speedLines: this.speedLines,
+      ionTrails: this.ionTrails, speedLines: renderLines,
     });
   }
 

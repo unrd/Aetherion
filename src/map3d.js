@@ -65,6 +65,8 @@ export class Map3DController {
     this._lastInspectAt = 0;
     this._nodeEls = new Map();
     this.previewRenderer = null;
+    this.onTriggerHyperjump = null;
+    this.onTriggerCruise = null;
   }
 
   bindDom() {
@@ -157,7 +159,7 @@ export class Map3DController {
 
   open() {
     const app = this.app;
-    if (app.warping || app.entryState === 'descending' || !app.shipAlive) {
+    if (app.warping || app.entryState === 'descending' || !app.shipAlive || app.transitions?.active) {
       app.ui.showToast('КАРТА НЕДОСТУПНА ВО ВРЕМЯ МАНЁВРА', 2.2);
       return false;
     }
@@ -1454,9 +1456,21 @@ export class Map3DController {
         : (sel.kind === 'abandonedStation' ? { ...sel.obj, dockRadius: 6800, isAbandoned: true } : sel.obj),
       rad: sel.kind === 'planet' ? sel.obj.radius : 4200,
     };
-    this.close(() => {
-      app.engageLockedCruise(cruiseGoal);
-    });
+    const triggerCruise = () => {
+      if (typeof this.onTriggerCruise === 'function') {
+        this.onTriggerCruise(cruiseGoal);
+      } else {
+        app.engageLockedCruise(cruiseGoal);
+      }
+    };
+    if (!this._isCurrentSys() || this.galaxyMode > 0.35) {
+      this.closeImmediate();
+      app.audio.setPaused(false);
+      app.lastFrame = 0;
+      triggerCruise();
+      return;
+    }
+    this.close(triggerCruise);
   }
 
   _actHyperjump() {
@@ -1467,8 +1481,34 @@ export class Map3DController {
     if (!targetSysId || targetSysId === this.app.sys.id || this.originMode !== 'space') return;
     const app = this.app;
     if (window.ESUI) window.ESUI.playSound('click');
-    this.close(() => {
-      app.triggerHyperjump(targetSysId);
-    });
+
+    const invokeHyperjump = () => {
+      if (typeof this.onTriggerHyperjump === 'function') {
+        this.onTriggerHyperjump(targetSysId);
+      } else if (app.transitions && typeof app.transitions.start === 'function' && !app.transitions.active) {
+        const targetName = SYSTEMS[targetSysId]?.name || targetSysId;
+        app.transitions.start('hyperjump_out', {
+          targetSysId,
+          targetName,
+          onComplete: ({ skipped }) => {
+            if (!skipped && typeof app.triggerHyperjump === 'function') {
+              app.triggerHyperjump(targetSysId, { fromTransition: true });
+            }
+          },
+        });
+      } else {
+        app.triggerHyperjump(targetSysId);
+      }
+    };
+
+    if (!this._isCurrentSys() || this.galaxyMode > 0.35 || typeof this.onTriggerHyperjump === 'function') {
+      this.closeImmediate();
+      app.audio.setPaused(false);
+      app.lastFrame = 0;
+      invokeHyperjump();
+      return;
+    }
+
+    this.close(invokeHyperjump);
   }
 }

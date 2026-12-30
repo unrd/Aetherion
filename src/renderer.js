@@ -37,6 +37,13 @@ import {
 import { PLAYER_SHIPS, VALID_QUALITIES } from './state.js';
 
 const Q_SCALES = [1.0, 0.85, 0.71, 0.56];
+const LANDMARK_INDEX = {
+  nebula_spire: 0,
+  ion_arc: 1,
+  glacial_halo: 2,
+  ember_rift: 3,
+  void_lensing: 4,
+};
 
 export class AetherionRenderer {
   constructor(canvas) {
@@ -1125,13 +1132,21 @@ export class AetherionRenderer {
       isMap3d = false, galaxyMode = 0,
       hangarState = null,
       skyPlanets = [], surfaceBlasts = [],
-      drones, npcs = [], ambientTraffic = [], boss = null,
+      drones = [], npcs = [], ambientTraffic = [], boss = null,
       aeroBuoys = [], airPort = null, blackBoxes = [],
-      asteroids, spaceClouds, debris, abandonedDebris = [], projectiles, missiles = [],
-      particles = [], ionTrails = [[], []], speedLines,
+      asteroids = [], spaceClouds = [], debris = [], abandonedDebris = [], projectiles = [], missiles = [],
+      particles = [], ionTrails = [[], []], speedLines = [],
     } = scene;
     const inHangar = !!(hangarState && hangarState.active);
     const frameBeacons = [];
+    const ap = sys?.atmosProfile || {};
+    const atmosDeep = ap.deepTint || (sys?.isBlackHoleSector ? [0.036, 0.016, 0.022] : [0.010, 0.022, 0.040]);
+    const atmosBandWarm = ap.bandWarmTint || sys?.nebulaC || [0.22, 0.24, 0.16];
+    const atmosHorizon = ap.horizonGlow || [0.26, 0.56, 0.72];
+    const atmosDustTint = ap.dustColor || [0.55, 0.80, 0.96];
+    const atmosDustDensity = ap.dustDensity ?? 1.0;
+    const atmosIon = ap.ionStreak ?? 0.74;
+    const atmosLandmark = LANDMARK_INDEX[ap.landmarkKind] ?? (sys?.isBlackHoleSector ? 4 : 0);
 
     // Live heliocentric sun direction: in space, sunlight genuinely radiates from the physical central Star!
     const starRel = sys.star ? sub(sys.star.pos, cam.pos) : [sys.sunDir[0] * 120000, sys.sunDir[1] * 120000, sys.sunDir[2] * 120000];
@@ -1254,6 +1269,12 @@ export class AetherionRenderer {
       gl.uniform3fv(us.uNebulaA, sys.nebulaA);
       gl.uniform3fv(us.uNebulaB, sys.nebulaB);
       gl.uniform3fv(us.uNebulaC, sys.nebulaC);
+      if (us.uAtmosDeep) gl.uniform3fv(us.uAtmosDeep, atmosDeep);
+      if (us.uAtmosHorizon) gl.uniform3fv(us.uAtmosHorizon, atmosHorizon);
+      if (us.uDustTint) gl.uniform3fv(us.uDustTint, atmosDustTint);
+      if (us.uBandWarmTint) gl.uniform3fv(us.uBandWarmTint, atmosBandWarm);
+      if (us.uIonIntensity) gl.uniform1f(us.uIonIntensity, atmosIon);
+      if (us.uLandmarkKind) gl.uniform1f(us.uLandmarkKind, atmosLandmark);
       gl.uniform1i(us.uPlanetCount, galaxyMode > 0.65 ? 0 : Math.min(4, sys.planets.length));
       gl.uniform1f(us.uAtmoBlend, isMap3d ? 0.0 : atmoBlend);
       gl.uniform1f(us.uCloudVeil, cloudVeil);
@@ -1334,7 +1355,13 @@ export class AetherionRenderer {
         gl.enable(gl.BLEND);
         gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ZERO, gl.ONE);
         gl.depthMask(false);
-        this._useCommon(this.progSpaceCloud, cam, sys, time, liveSunDir);
+        const uc = this._useCommon(this.progSpaceCloud, cam, sys, time, liveSunDir);
+        if (uc.uAtmosHorizon) gl.uniform3fv(uc.uAtmosHorizon, atmosHorizon);
+        if (uc.uDustTint) gl.uniform3fv(uc.uDustTint, atmosDustTint);
+        if (uc.uShipSpeed) {
+          const shipSpd = ship?.vel ? len(ship.vel) : 0;
+          gl.uniform1f(uc.uShipSpeed, clamp(shipSpd / 450, 0, 1.5));
+        }
         gl.bindVertexArray(this.spaceCloudVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.spaceCloudVbo);
         gl.bufferData(gl.ARRAY_BUFFER, cBuf.subarray(0, nc * 8), gl.DYNAMIC_DRAW);
@@ -2032,11 +2059,26 @@ export class AetherionRenderer {
     // Note: Projectiles now render as crisp non-pixelated 3D volumetric energy bolts in Pass 7!
     // Ambient traffic uses real 3D ships with tight engine nozzles only (no detached trail ribbons/fireflies).
 
+    const isNormalSpaceDust = mode === 'space' && !(ship.cruise > 0.08) && reentryHeat <= 0.2;
     for (const sl of speedLines) {
       if (sl.alpha < 0.02) continue;
       const a = sub(sl.pos, cam.pos);
       const b = ma(a, sl.dir, -sl.len);
-      this._pushFxQuad(a, b, sl.width, sl.width * 0.28, sl.col, sl.alpha, 0.0, camR, camU);
+      let col = sl.col;
+      let alpha = sl.alpha;
+      let width = sl.width;
+      if (isNormalSpaceDust) {
+        const dDust = len(a);
+        const depthCue = clamp(1.15 - dDust / 210.0, 0.35, 1.15);
+        col = [
+          mix(sl.col[0], atmosDustTint[0], 0.48),
+          mix(sl.col[1], atmosDustTint[1], 0.48),
+          mix(sl.col[2], atmosDustTint[2], 0.48),
+        ];
+        alpha = clamp(sl.alpha * depthCue * clamp(atmosDustDensity, 0.75, 1.30), 0, 0.92);
+        width = sl.width * (0.85 + 0.30 * depthCue);
+      }
+      this._pushFxQuad(a, b, width, width * 0.28, col, alpha, 0.0, camR, camU);
     }
 
     if (this.fxVerts.length > 0) {
